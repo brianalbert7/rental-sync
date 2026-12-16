@@ -1,0 +1,44 @@
+/** Where a host keeps external blocks. Implement `BlockStore` over your own database. */
+
+import { applyPlan, type ExternalBlock, type SyncPlan } from "./plan.js";
+
+export interface StoredBlocks {
+  readonly blocks: readonly ExternalBlock[];
+  /** Changes whenever the source's blocks change. Opaque to Rental Sync. */
+  readonly revision: string;
+}
+
+export interface BlockStore {
+  /** The source's blocks, or an empty list for a source never seen. Throw if they cannot be read. */
+  load(sourceId: string): Promise<StoredBlocks>;
+  /**
+   * Apply every change of the plan, or none, and only if the source is still at
+   * `revision`. Return false, having changed nothing, if it is not. Must never
+   * touch another source's blocks or the host's own reservations.
+   */
+  commit(plan: SyncPlan, revision: string): Promise<boolean>;
+}
+
+/** Keeps blocks in memory. For tests and demonstrations: everything is lost on exit. */
+export class MemoryBlockStore implements BlockStore {
+  readonly #sources = new Map<string, { blocks: readonly ExternalBlock[]; revision: number }>();
+
+  async load(sourceId: string): Promise<StoredBlocks> {
+    const { blocks, revision } = this.#read(sourceId);
+    return { blocks, revision: String(revision) };
+  }
+
+  async commit(plan: SyncPlan, revision: string): Promise<boolean> {
+    const current = this.#read(plan.sourceId);
+    if (String(current.revision) !== revision) return false;
+    this.#sources.set(plan.sourceId, {
+      blocks: applyPlan(current.blocks, plan),
+      revision: current.revision + 1,
+    });
+    return true;
+  }
+
+  #read(sourceId: string) {
+    return this.#sources.get(sourceId) ?? { blocks: [], revision: 0 };
+  }
+}

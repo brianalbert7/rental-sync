@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
+.DS_Store
+.env
+.env.*
+
+# Calendar files hold real bookings, and feed URLs are credentials. Only the
+# made-up fixtures may be committed; keep anything real in private/.
+private/
+*.ics
+!test/fixtures/*.ics

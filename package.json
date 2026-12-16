@@ -1,0 +1,55 @@
+{
+  "name": "rental-sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads vacation rental iCalendar feeds and plans availability changes without ever quietly reopening a night.",
+  "license": "MIT",
+  "author": "Brian Albert",
+  "keywords": [
+    "icalendar",
+    "ical",
+    "vacation-rental",
+    "availability",
+    "calendar-sync",
+    "rfc5545"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.14"
+  },
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "check:package": "npm run build && publint --strict && node scripts/check-package.mjs",
+    "verify": "npm run lint && npm run typecheck && npm run test:coverage && npm run check:package"
+  },
+  "dependencies": {
+    "ical.js": "2.2.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "22.20.8",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "4.11.0",
+    "publint": "0.3.25",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
