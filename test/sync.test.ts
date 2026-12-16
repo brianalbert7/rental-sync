@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   approveReleases,
   type BlockStore,
+  dateRange,
   MemoryBlockStore,
   type SyncRequest,
   syncSource,
@@ -97,6 +98,27 @@ describe("syncSource", () => {
     expect((await store.load("source-1")).blocks).toEqual([]);
     await sync(calendar(A));
     expect((await sync(calendar(A), { preview: true })).status).toBe("unchanged");
+  });
+
+  it("asks what was sent only after reading the feed", async () => {
+    const { store, sync } = setup();
+    const order: string[] = [];
+    await sync("", {
+      input: {
+        read: async () => {
+          order.push("read");
+          return calendar(A);
+        },
+      },
+      echoes: {
+        sent: async () => {
+          order.push("sent");
+          return [dateRange("2027-06-01", "2027-06-30")];
+        },
+      },
+    });
+    expect(order).toEqual(["read", "sent"]);
+    expect((await store.load("source-1")).blocks[0]?.echo).toEqual({ unsentSince: null });
   });
 
   it("decides what today is at the property", async () => {

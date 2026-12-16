@@ -2,7 +2,12 @@ export {
   type Conflict,
   findConflicts,
   type Occupancy,
+  type OutboundOptions,
   occupancyOf,
+  outboundRanges,
+  type ReportedConflict,
+  type ReportOptions,
+  reportConflicts,
   unavailableRanges,
 } from "./conflicts.js";
 export {
@@ -37,12 +42,15 @@ export {
   readFeed,
   type Withdrawal,
 } from "./ical/read.js";
+export { type WriteOptions, writeCalendar } from "./ical/write.js";
 export type { FeedIssue, IssueCode, IssueSeverity } from "./issues.js";
 export {
   type ApproveRelease,
   applyPlan,
   approveReleases,
   type BlockChange,
+  type EchoMark,
+  type EchoOptions,
   type ExternalBlock,
   type PendingRelease,
   type PlanInput,

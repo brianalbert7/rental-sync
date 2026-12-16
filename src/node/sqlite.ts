@@ -22,6 +22,7 @@ const SCHEMA = `
     key text not null,
     ranges text not null,
     pending_release text,
+    echo text,
     primary key (source_id, key)
   ) strict;
   create table if not exists rental_sync_attempts (
@@ -54,7 +55,7 @@ export class SqliteStore implements BlockStore, HistoryStore {
       revision: String(this.#source(sourceId)?.revision ?? 0),
       blocks: this.#db
         .prepare(
-          "select key, ranges, pending_release from rental_sync_blocks where source_id = ? order by key",
+          "select key, ranges, pending_release, echo from rental_sync_blocks where source_id = ? order by key",
         )
         .all(sourceId)
         .map(
@@ -64,6 +65,7 @@ export class SqliteStore implements BlockStore, HistoryStore {
             ranges: JSON.parse(String(row.ranges)),
             pendingRelease:
               row.pending_release === null ? null : JSON.parse(String(row.pending_release)),
+            echo: row.echo === null ? null : JSON.parse(String(row.echo)),
           }),
         ),
     }));
@@ -81,9 +83,11 @@ export class SqliteStore implements BlockStore, HistoryStore {
       if (Number(moved.changes) === 0) return false;
 
       const save = this.#db.prepare(
-        `insert into rental_sync_blocks (source_id, key, ranges, pending_release) values (?, ?, ?, ?)
+        `insert into rental_sync_blocks (source_id, key, ranges, pending_release, echo)
+         values (?, ?, ?, ?, ?)
          on conflict (source_id, key) do update
-         set ranges = excluded.ranges, pending_release = excluded.pending_release`,
+         set ranges = excluded.ranges, pending_release = excluded.pending_release,
+           echo = excluded.echo`,
       );
       const remove = this.#db.prepare(
         "delete from rental_sync_blocks where source_id = ? and key = ?",
@@ -91,7 +95,8 @@ export class SqliteStore implements BlockStore, HistoryStore {
       for (const { key, after } of plan.changes) {
         if (after) {
           const pending = after.pendingRelease && JSON.stringify(after.pendingRelease);
-          save.run(sourceId, key, JSON.stringify(after.ranges), pending);
+          const echo = after.echo && JSON.stringify(after.echo);
+          save.run(sourceId, key, JSON.stringify(after.ranges), pending, echo);
         } else {
           remove.run(sourceId, key);
         }

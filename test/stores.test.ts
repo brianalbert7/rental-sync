@@ -85,6 +85,22 @@ describe.each<[string, () => BlockStore]>([
     expect((await save(calendar(B), true)).map((block) => block.key)).toEqual(["uid:b"]);
   });
 
+  it("keeps the mark on a suspected copy", async () => {
+    const store = create();
+    const reading = readFeed(calendar(A), NEW_YORK);
+    if (reading.status === "rejected") throw new Error("rejected");
+    const plan = planSync({
+      sourceId: "one",
+      stored: [],
+      reading,
+      now: new Date("2027-06-01T12:00:00Z"),
+      today: toCalendarDate("2027-06-01"),
+      echoes: { sent: reading.claims.flatMap((claim) => claim.ranges) },
+    });
+    await store.commit(plan, (await store.load("one")).revision);
+    expect((await store.load("one")).blocks).toMatchObject([{ echo: { unsentSince: null } }]);
+  });
+
   it("refuses an old revision and changes nothing", async () => {
     const store = create();
     const { revision } = await store.load("one");

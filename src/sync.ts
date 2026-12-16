@@ -1,9 +1,10 @@
 /** One sync of one source: read, plan, save. */
 
+import type { DateRange } from "./dates.js";
 import { type FetchFailure, failureOf } from "./failure.js";
 import { type FeedReading, type ReadOptions, readFeed } from "./ical/read.js";
 import type { FeedIssue } from "./issues.js";
-import { type ApproveRelease, planSync, type SyncPlan } from "./plan.js";
+import { type ApproveRelease, type EchoOptions, planSync, type SyncPlan } from "./plan.js";
 import type { BlockStore } from "./store.js";
 import { dayAt } from "./time-zone.js";
 
@@ -21,6 +22,10 @@ export interface SyncRequest extends ReadOptions {
   readonly input: CalendarInput;
   readonly store: BlockStore;
   readonly approveRelease?: ApproveRelease;
+  /** As in `planSync`. `sent` is a function because other sources change it between syncs. */
+  readonly echoes?: Omit<EchoOptions, "sent"> & {
+    readonly sent: () => Promise<readonly DateRange[]>;
+  };
   /** Work everything out but save nothing, to show someone what a sync would do. */
   readonly preview?: boolean;
   /** Default: the system clock. */
@@ -61,6 +66,7 @@ export async function syncSource(request: SyncRequest): Promise<SyncOutcome> {
   const reading = readFeed(text, request);
   if (reading.status === "rejected") return { status: "rejected", issues: reading.issues };
 
+  const echoes = request.echoes && { ...request.echoes, sent: await request.echoes.sent() };
   const now = request.now?.() ?? new Date();
   const plan = planSync({
     sourceId: request.sourceId,
@@ -69,6 +75,7 @@ export async function syncSource(request: SyncRequest): Promise<SyncOutcome> {
     now,
     today: dayAt(now, request.propertyTimeZone),
     ...(request.approveRelease ? { approveRelease: request.approveRelease } : {}),
+    ...(echoes ? { echoes } : {}),
   });
 
   if (plan.changes.length === 0) return { status: "unchanged", reading, plan };

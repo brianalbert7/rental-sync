@@ -17,6 +17,7 @@ import {
   type RawComponent,
   type RawProperty,
 } from "./parse.js";
+import { parseOwnUid } from "./write.js";
 
 export interface ReadOptions {
   /** The property's IANA time zone, such as "America/New_York". Decides which night a time falls on. */
@@ -27,6 +28,12 @@ export interface ReadOptions {
    * mistake is easier to notice than one left open by mistake.
    */
   readonly freeEvents?: "block" | "ignore";
+  /**
+   * The `calendarId` of every calendar you publish for this property. Events a
+   * site copied from them are skipped: you already hold those nights, and
+   * importing them again would keep them blocked after the real stay is gone.
+   */
+  readonly ownCalendarIds?: readonly string[];
   /** Longest file accepted, in characters. Default 2,000,000. */
   readonly maxLength?: number;
 }
@@ -202,6 +209,18 @@ function readEvent(
   }
   // The prefix keeps a UID that looks like dates from matching the fallback.
   const key = uid ? `uid:${uid}` : `dates:${range.start}/${range.end}`;
+
+  const own = uid ? parseOwnUid(uid) : null;
+  // If the dates were changed on the way it is no longer our event.
+  if (
+    own &&
+    !recurs &&
+    options.ownCalendarIds?.includes(own.calendarId) &&
+    rangesKey([own.range]) === rangesKey([range])
+  ) {
+    note("own-event-skipped", "The event is a copy of one from your own calendar.");
+    return { key, uid, range: null, withdrawn: null, issues };
+  }
 
   const status = textOf(get("status"))?.trim().toUpperCase();
   if (status === "CANCELLED") {

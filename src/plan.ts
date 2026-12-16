@@ -33,6 +33,16 @@ export interface PendingRelease {
   readonly wholeFeedVanished: boolean;
 }
 
+/**
+ * Marks a block that is probably a copy of nights we sent to that site
+ * ourselves. It still blocks its nights, but is not sent on to other sites, or
+ * two sites could keep a cancelled stay alive between them for ever.
+ */
+export interface EchoMark {
+  /** When our calendar stopped containing the nights. Null while it still does. */
+  readonly unsentSince: string | null;
+}
+
 /** Nights blocked because of one event of one source. What a host stores. */
 export interface ExternalBlock {
   readonly sourceId: string;
@@ -41,6 +51,8 @@ export interface ExternalBlock {
   /** Everything blocked, including nights waiting to be released. */
   readonly ranges: readonly DateRange[];
   readonly pendingRelease: PendingRelease | null;
+  /** Null for a block of the site's own, and always when `sent` is not used. */
+  readonly echo: EchoMark | null;
 }
 
 /**
@@ -52,6 +64,8 @@ export interface ReleaseProposal extends PendingRelease {
   readonly id: string;
   readonly sourceId: string;
   readonly key: string;
+  /** The block was probably only a copy of nights we had sent to the site. */
+  readonly suspectedEcho: boolean;
 }
 
 export interface BlockChange {
@@ -86,7 +100,30 @@ export interface PlanInput {
   readonly today: CalendarDate;
   /** Default: approve nothing. */
   readonly approveRelease?: ApproveRelease;
+  readonly echoes?: EchoOptions;
 }
+
+/**
+ * For a site that puts the events it imports from you into its own calendar
+ * under new IDs. Leave it out for sites that do not.
+ */
+export interface EchoOptions {
+  /** The nights in the calendar you publish for this source: see `outboundRanges`. */
+  readonly sent: readonly DateRange[];
+  /**
+   * How long a site may keep showing nights after you stop sending them. If it
+   * still does after that, they are its own. Default 6 hours.
+   */
+  readonly graceMs?: number;
+  /**
+   * What a person decided about a block: the site's own booking, or a copy of
+   * ours. Like an approval, pass it for one sync only. A "copy" the site still
+   * shows after `graceMs` counts as its own again.
+   */
+  readonly verdict?: (key: string) => "own" | "copy" | undefined;
+}
+
+const DEFAULT_GRACE_MS = 6 * 60 * 60 * 1000;
 
 /** Approves the releases someone reviewed, by id. A release that has changed since is not approved. */
 export function approveReleases(ids: Iterable<string>): ApproveRelease {
@@ -118,6 +155,7 @@ export function planSync(input: PlanInput): SyncPlan {
     const held = before?.ranges ?? [];
     let ranges = mergeRanges([...held, ...claim]);
     const unclaimed = rangesFrom(subtractRanges(held, claim), today);
+    const echo = markEcho(input, key, before, rangesFrom(claim, today));
     let pendingRelease = unclaimed.length > 0 ? (before?.pendingRelease ?? null) : null;
 
     if (complete && unclaimed.length > 0) {
@@ -144,6 +182,7 @@ export function planSync(input: PlanInput): SyncPlan {
           id: JSON.stringify([sourceId, key, reason, rangesKey(opening)]),
           sourceId,
           key,
+          suspectedEcho: echo !== null,
         };
         if (approve(proposal)) {
           ranges = subtractRanges(ranges, opening);
@@ -154,7 +193,7 @@ export function planSync(input: PlanInput): SyncPlan {
       }
     }
 
-    const after = ranges.length > 0 ? { sourceId, key, ranges, pendingRelease } : null;
+    const after = ranges.length > 0 ? { sourceId, key, ranges, pendingRelease, echo } : null;
     if (sameBlock(before, after)) continue;
     changes.push({
       kind: before === null ? "add" : after === null ? "remove" : "update",
@@ -189,6 +228,42 @@ function continuePending(known: PendingRelease | null, found: PendingRelease): P
   return same ? known : found;
 }
 
+function markEcho(
+  input: PlanInput,
+  key: string,
+  before: ExternalBlock | null,
+  claim: readonly DateRange[],
+): EchoMark | null {
+  const { echoes, now } = input;
+  const known = before?.echo ?? null;
+  if (!echoes || claim.length === 0) return known;
+  const verdict = echoes.verdict?.(key);
+  if (verdict === "own") return null;
+  if (verdict === "copy") return known ?? { unsentSince: now.toISOString() };
+  const within = (nights: readonly DateRange[]) => subtractRanges(claim, nights).length === 0;
+
+  let copied: readonly DateRange[];
+  let unsentSince: string;
+  if (before === null) {
+    if (within(echoes.sent)) return { unsentSince: null };
+    // A known copy under yet another new ID is still a copy, and keeps its age.
+    const copies = input.stored.filter((block) => block.echo !== null);
+    const ages = copies.flatMap((block) => block.echo?.unsentSince ?? []).sort(compareText);
+    copied = copies.flatMap((block) => block.ranges);
+    unsentSince = ages[0] ?? now.toISOString();
+  } else {
+    // A block that was here before we sent its nights is the original.
+    if (known === null) return null;
+    if (within(echoes.sent)) return { unsentSince: null };
+    copied = before.ranges;
+    unsentSince = known.unsentSince ?? now.toISOString();
+  }
+  // It has nights we never sent.
+  if (!within([...echoes.sent, ...copied])) return null;
+  const waited = now.getTime() - Date.parse(unsentSince);
+  return waited >= (echoes.graceMs ?? DEFAULT_GRACE_MS) ? null : { unsentSince };
+}
+
 function indexStored({ sourceId, stored }: PlanInput): Map<string, ExternalBlock> {
   const index = new Map<string, ExternalBlock>();
   for (const block of stored) {
@@ -205,7 +280,10 @@ function indexStored({ sourceId, stored }: PlanInput): Map<string, ExternalBlock
 function sameBlock(a: ExternalBlock | null, b: ExternalBlock | null): boolean {
   if (a === null || b === null) return a === b;
   return (
-    rangesKey(a.ranges) === rangesKey(b.ranges) && samePending(a.pendingRelease, b.pendingRelease)
+    rangesKey(a.ranges) === rangesKey(b.ranges) &&
+    samePending(a.pendingRelease, b.pendingRelease) &&
+    (a.echo === null) === (b.echo === null) &&
+    a.echo?.unsentSince === b.echo?.unsentSince
   );
 }
 

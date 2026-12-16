@@ -34,6 +34,7 @@ const SEVERITY = {
   "no-night-covered": "notice",
   "free-event-blocked": "notice",
   "free-event-ignored": "notice",
+  "own-event-skipped": "notice",
 } as const;
 
 export type IssueCode = keyof typeof SEVERITY;
