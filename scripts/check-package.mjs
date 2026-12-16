@@ -24,10 +24,15 @@ try {
 
   writeFileSync(
     join(dir, "use.ts"),
-    `import { findConflicts, readFeed, type FeedReading } from "rental-sync";
+    `import { CalendarUnavailable, findConflicts, readFeed, type FeedReading } from "rental-sync";
+import { remoteCalendar } from "rental-sync/fetch";
+import { SqliteStore } from "rental-sync/sqlite";
 const reading: FeedReading = readFeed("", { propertyTimeZone: "UTC" });
 if (reading.status !== "rejected") throw new Error("an empty feed must be rejected");
 if (findConflicts([]).length !== 0) throw new Error("no conflicts expected");
+const error = await remoteCalendar("http://insecure.example").read().catch((e: unknown) => e);
+if (!(error instanceof CalendarUnavailable)) throw new Error("entry points must share one error class");
+if ((await new SqliteStore(":memory:").load("a")).blocks.length !== 0) throw new Error("not empty");
 `,
   );
   // No skipLibCheck: the published types must stand on their own.

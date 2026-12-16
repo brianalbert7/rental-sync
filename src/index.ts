@@ -17,6 +17,20 @@ export {
   toCalendarDate,
 } from "./dates.js";
 export {
+  CalendarUnavailable,
+  type FetchFailure,
+  type FetchFailureCode,
+} from "./failure.js";
+export {
+  type Attempt,
+  type Freshness,
+  freshness,
+  type HistoryStore,
+  isDue,
+  nextState,
+  type SourceState,
+} from "./history.js";
+export {
   type Claim,
   type FeedReading,
   type ReadOptions,
@@ -37,6 +51,17 @@ export {
   type ReleaseReason,
   type SyncPlan,
 } from "./plan.js";
-export { type BlockStore, MemoryBlockStore, type StoredBlocks } from "./store.js";
+export {
+  type ScheduledResult,
+  type ScheduledSource,
+  type ScheduleOptions,
+  syncDue,
+} from "./schedule.js";
+export {
+  type BlockStore,
+  MemoryBlockStore,
+  MemoryHistoryStore,
+  type StoredBlocks,
+} from "./store.js";
 export { type CalendarInput, type SyncOutcome, type SyncRequest, syncSource } from "./sync.js";
 export { dayAt } from "./time-zone.js";

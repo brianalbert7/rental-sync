@@ -47,7 +47,10 @@ describe("syncSource", () => {
     const outcome = await sync(new Error("GET https://feeds.example/secret-token.ics failed"), {
       approveRelease: () => true,
     });
-    expect(outcome).toEqual({ status: "unavailable" });
+    expect(outcome).toEqual({
+      status: "unavailable",
+      failure: { code: "unknown", retryable: true },
+    });
     expect(await store.load("source-1")).toEqual(saved);
   });
 
@@ -85,6 +88,15 @@ describe("syncSource", () => {
     });
     expect(outcome).toEqual({ status: "superseded" });
     expect((await store.load("source-1")).blocks.map((block) => block.key)).toEqual(["uid:b"]);
+  });
+
+  it("shows a preview without saving it", async () => {
+    const { store, sync } = setup();
+    const outcome = await sync(calendar(A), { preview: true });
+    expect(outcome).toMatchObject({ status: "preview", plan: { changes: [{ kind: "add" }] } });
+    expect((await store.load("source-1")).blocks).toEqual([]);
+    await sync(calendar(A));
+    expect((await sync(calendar(A), { preview: true })).status).toBe("unchanged");
   });
 
   it("decides what today is at the property", async () => {

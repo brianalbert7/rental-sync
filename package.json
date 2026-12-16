@@ -27,6 +27,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./fetch": {
+      "types": "./dist/node/fetch.d.ts",
+      "default": "./dist/node/fetch.js"
+    },
+    "./sqlite": {
+      "types": "./dist/node/sqlite.d.ts",
+      "default": "./dist/node/sqlite.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -38,6 +46,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "check:package": "npm run build && publint --strict && node scripts/check-package.mjs",
+    "inspect-feed": "npm run --silent build && node scripts/inspect-feed.mjs",
     "verify": "npm run lint && npm run typecheck && npm run test:coverage && npm run check:package"
   },
   "dependencies": {

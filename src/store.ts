@@ -1,5 +1,6 @@
 /** Where a host keeps external blocks. Implement `BlockStore` over your own database. */
 
+import { type Attempt, type HistoryStore, nextState, type SourceState } from "./history.js";
 import { applyPlan, type ExternalBlock, type SyncPlan } from "./plan.js";
 
 export interface StoredBlocks {
@@ -40,5 +41,28 @@ export class MemoryBlockStore implements BlockStore {
 
   #read(sourceId: string) {
     return this.#sources.get(sourceId) ?? { blocks: [], revision: 0 };
+  }
+}
+
+/** Keeps history in memory. For tests and demonstrations. */
+export class MemoryHistoryStore implements HistoryStore {
+  readonly #states = new Map<string, SourceState>();
+  readonly #attempts: Attempt[] = [];
+
+  async state(sourceId: string): Promise<SourceState | null> {
+    return this.#states.get(sourceId) ?? null;
+  }
+
+  async record(attempt: Attempt): Promise<void> {
+    const before = this.#states.get(attempt.sourceId) ?? null;
+    this.#states.set(attempt.sourceId, nextState(before, attempt));
+    this.#attempts.push(attempt);
+  }
+
+  async recent(sourceId: string, limit: number): Promise<readonly Attempt[]> {
+    return this.#attempts
+      .filter((attempt) => attempt.sourceId === sourceId)
+      .reverse()
+      .slice(0, limit);
   }
 }
