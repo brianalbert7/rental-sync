@@ -1,0 +1,53 @@
+// Installs the packed package into an empty project and uses it the way a host
+// would. Catches what unit tests cannot: missing files, wrong exports, broken types.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
+const dir = mkdtempSync(join(tmpdir(), "rental-sync-"));
+const run = (command, args, cwd = dir) =>
+  execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+
+try {
+  const [packed] = JSON.parse(
+    run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", dir], root),
+  );
+  const unexpected = packed.files
+    .map((file) => file.path)
+    .filter((path) => !/^(dist\/.+\.(js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(path));
+  if (unexpected.length > 0) throw new Error(`Unexpected files in the package: ${unexpected}`);
+
+  writeFileSync(join(dir, "package.json"), '{"name":"consumer","private":true,"type":"module"}');
+  run("npm", ["install", "--no-audit", "--no-fund", join(dir, packed.filename)]);
+
+  writeFileSync(
+    join(dir, "use.ts"),
+    `import { findConflicts, readFeed, type FeedReading } from "rental-sync";
+const reading: FeedReading = readFeed("", { propertyTimeZone: "UTC" });
+if (reading.status !== "rejected") throw new Error("an empty feed must be rejected");
+if (findConflicts([]).length !== 0) throw new Error("no conflicts expected");
+`,
+  );
+  // No skipLibCheck: the published types must stand on their own.
+  for (const [module, resolution] of [
+    ["nodenext", "nodenext"],
+    ["esnext", "bundler"],
+  ]) {
+    run(process.execPath, [
+      join(root, "node_modules/typescript/bin/tsc"),
+      ...["--strict", "--target", "es2022", "--types", "", "--outDir", `out-${resolution}`],
+      ...["--module", module, "--moduleResolution", resolution, "use.ts"],
+    ]);
+    run(process.execPath, [`out-${resolution}/use.js`]);
+  }
+  writeFileSync(
+    join(dir, "use.cjs"),
+    'if (typeof require("rental-sync").planSync !== "function") throw new Error("require failed");',
+  );
+  run(process.execPath, ["use.cjs"]);
+  console.log(`Package works when installed: ${packed.files.length} files, ${packed.size} bytes.`);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
