@@ -35,7 +35,7 @@ export interface Conflict {
    * can also pick the same dates.
    */
   readonly sameNights: boolean;
-  /** One side is marked as a copy of nights we sent out. Still worth a look: marks can be wrong. */
+  /** At least one side is marked as a copy of nights we sent out. Still worth a look: marks can be wrong. */
   readonly likelyCopy: boolean;
 }
 
@@ -80,7 +80,7 @@ export function findConflicts(occupancies: readonly Occupancy[]): Conflict[] {
         b,
         nights: intersectRanges(a.ranges, b.ranges),
         sameNights: rangesKey(a.ranges) === rangesKey(b.ranges),
-        likelyCopy: (a.suspectedEcho ?? false) !== (b.suspectedEcho ?? false),
+        likelyCopy: (a.suspectedEcho ?? false) || (b.suspectedEcho ?? false),
       });
     }
     open.push(span);

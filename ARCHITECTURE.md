@@ -15,6 +15,7 @@ calendar text ──► parse ──► read ──► plan ──► commit
 | `src/ical/read.ts` | Events to nights, identity, and a list of problems | yes |
 | `src/plan.ts` | Compares a reading with stored blocks | yes |
 | `src/conflicts.ts` | Overlaps across sources and the host's own stays | yes |
+| `src/ical/write.ts` | Nights to a calendar for another site | yes |
 | `src/dates.ts`, `src/time-zone.ts` | Calendar days, ranges, zones | yes |
 | `src/history.ts` | Source state, freshness, how long to wait | yes |
 | `src/store.ts` | The storage interface, and in-memory versions | no |
@@ -127,7 +128,44 @@ Network errors name the host, and some include the whole link. `CalendarUnavaila
 
 `rental-sync` imports nothing from Node, so it can be used where Node's modules do not exist. `rental-sync/fetch` and `rental-sync/sqlite` need Node. Node 22 prints a warning that its SQLite module is experimental.
 
-### 15. Other choices
+### 15. Outbound calendars say only "Not available"
+
+Anyone with the link can read the file, so it holds dates and nothing else: no names, no source, no reason. Nights that touch are merged, which also hides where one stay ends and the next begins.
+
+Event IDs are made from the dates and the calendar's ID, so the same nights always have the same ID and nothing has to be stored.
+
+*Cost:* when a stay is added next to another, the merged event has new dates and so a new ID. The receiving site sees one event replaced by another.
+
+### 16. One calendar for each site
+
+If Airbnb's booking were sent back to Airbnb, Airbnb could block its own nights with our copy of it. The guest cancels, our copy keeps the nights blocked there, and we keep ours because Airbnb still shows them. So a site is never sent its own blocks.
+
+### 17. Our own events are recognised by ID and dates
+
+When an event comes back with our ID and the dates in that ID, it says nothing new and is skipped. If the dates differ, someone changed it, and it counts as an ordinary event: doubt leads to blocking.
+
+### 18. Copies under new IDs are marked, not ignored
+
+A site may export what it imported under IDs of its own. With two such sites, a cancelled stay lives on: each shows its copy of the other's copy. `loops.test.ts` shows this happening when the protection is off.
+
+Nothing in the file says "this is a copy", so `echoes` works from timing. If a *new* block holds only nights we were already sending to that site, it is marked. A marked block still blocks its nights, but is left out of every outbound calendar, and that breaks the circle. A block that was there before we sent its nights is the original and is never marked.
+
+A mark can be wrong: two guests may really have booked the same nights. So:
+
+- A marked block still blocks here and is listed as a conflict.
+- It loses the mark at once if it gains a night we never sent.
+- When we stop sending the nights, a copy should vanish. If it is still there after `graceMs` (6 hours by default), it is treated as real. Set this longer than the site takes to refresh.
+- `verdict` lets a person say "own" or "copy".
+
+*Cost:* suppose a real booking is marked, and the other stay is then cancelled. For up to the grace period, other sites are not told about the real one. That is why `echoes` is off unless the host turns it on, for sites known to do this. Whether Airbnb or Vrbo do is not confirmed.
+
+*Not solved:* a stay made and cancelled between two reads, when both sites are also read at the same moment, can leave two unmarked copies. The nights stay blocked and show up as a conflict until a person gives a verdict. Reading one property's sources one after another avoids it. `syncDue` reads four at a time by default, so pass `concurrency: 1` when using `echoes`.
+
+### 19. The demo is one file that runs the real library
+
+`npm run demo` bundles `demo/main.ts` with the library into one page. There is no server behind it, so it cannot leak or store anything, and the demo cannot drift from the code. esbuild is a development dependency only.
+
+### 20. Other choices
 
 - **ES modules only.** Every supported Node version can also `require` them.
 - **`private: true`** in `package.json` makes an accidental `npm publish` fail. Remove it in Phase 4.
@@ -142,7 +180,8 @@ The host provides a `BlockStore` and `HistoryStore` over its own database, an ap
 3. Check who may see or change a source. Rental Sync knows nothing about users or tenants.
 4. Store links encrypted, and decide who may enter one.
 5. Delete old attempts and past blocks when it no longer wants them.
-6. Not turn an external event into a confirmed reservation or a guest record.
+6. Serve outbound calendars, one per site, with an error and not an empty file when data is missing.
+7. Not turn an external event into a confirmed reservation or a guest record.
 
 ## What the platforms document
 
@@ -150,10 +189,10 @@ Read on 16 December 2026. No behaviour is specific to one platform yet.
 
 | Source | Says | So |
 |---|---|---|
-| [Airbnb: sync calendars](https://www.airbnb.com/help/article/99) | Imports refresh about every 3 hours. Up to 2 years are imported. An imported link must end in `.ics` | Never promise real time. Phase 3 links need that ending |
+| [Airbnb: sync calendars](https://www.airbnb.com/help/article/99) | Imports refresh about every 3 hours. Up to 2 years are imported. An imported link must end in `.ics` | Never promise real time. Links to our calendars need that ending |
 | Same page | Its calendar also shows nights blocked by advance notice, preparation time and minimum stays | An event is not a booking. Such blocks may come and go, so expect some routine release proposals |
 | [Vrbo: import a calendar](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar) | Syncs every 30 minutes. Five calendars per property. Change `webcal` links to `https` | `webcal` links are accepted |
 | Same page | Export can include tentative bookings, shown as blocked | Tentative means blocked |
 | [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545) | End dates are exclusive. A date with no end lasts one day. UIDs are unique | Decisions 4 and 5 |
 
-**Not confirmed.** Neither page says what exported events contain, whether UIDs are stable, or whether past stays are dropped. Vrbo's separate export page and Booking.com's calendar page refused automated reading. The code depends on none of these; check them with real feeds, using `npm run inspect-feed`.
+**Not confirmed.** Neither page says what exported events contain, whether UIDs are stable, whether imported nights are exported again, or whether past stays are dropped. Vrbo's separate export page and Booking.com's calendar page refused automated reading. The code depends on none of these; check them with real feeds, using `npm run inspect-feed`.

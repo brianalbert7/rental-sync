@@ -131,6 +131,14 @@ describe("reportConflicts", () => {
     ).toEqual(["Two entries from Vrbo both hold the night of 2027-07-03."]);
   });
 
+  it("calls two suspected copies one stay seen twice", () => {
+    const copy = (id: string) => ({
+      ...taken(id, "2027-06-20", "2027-06-22"),
+      suspectedEcho: true,
+    });
+    expect(reportConflicts([copy("a"), copy("b")], options)).toMatchObject([{ likelyCopy: true }]);
+  });
+
   it("puts real clashes before likely copies, and leaves out the past", () => {
     const copy = { ...taken("copy", "2027-06-20", "2027-06-22"), suspectedEcho: true };
     const found = reportConflicts(

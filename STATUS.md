@@ -1,13 +1,13 @@
 # Status
 
-**16 December 2026. Phase 2 nearly complete. The rest waits for real Airbnb and Vrbo feeds.**
+**16 December 2026. Phase 3 complete. Two Phase 2 items and all provider behaviour wait for real Airbnb and Vrbo feeds.**
 
 | Feature | State |
 |---|---|
 | Download and import calendars | Done |
 | Normalise to unavailable ranges | Done |
 | Sync without duplicates | Done |
-| Detect conflicts | Done. Reporting is Phase 3 |
+| Detect and report conflicts | Done |
 | Changed and removed events | Done. Every release needs approval |
 | Scheduled sync | Done. The host supplies the timer |
 | Retries and recovery | Done |
@@ -17,7 +17,9 @@
 | Storage | In-memory and SQLite |
 | Provider adapters | Not started: needs real feeds |
 | Ready-made approval rule | Not started |
-| Outbound feeds, loop prevention | Not started (Phase 3) |
+| Outbound calendars | Done. The host serves them |
+| Loop prevention | Done, and tested with simulated sites only |
+| Interactive demo | Done: `npm run demo` |
 
 ## Known limits
 
@@ -26,7 +28,7 @@
 - Repeating events are reported, not expanded.
 - Past blocks and old attempts are kept until the host deletes them.
 - A file that is valid but has lost events in the middle looks complete. The lost events become release proposals, so nothing opens by itself.
-- Two sources showing the same booking are reported as a conflict with `sameNights`. Telling copies from real clashes is Phase 3.
+- Telling a copy from a real clash is a guess based on timing. Both are always reported. See decision 18 in [ARCHITECTURE.md](ARCHITECTURE.md).
 - A site that serves an old copy of its own calendar looks current.
 - Downloads ignore proxy settings.
 

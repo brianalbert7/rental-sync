@@ -24,7 +24,7 @@ export interface ScheduledSource extends Omit<SyncRequest, "preview" | "now"> {
 
 export interface ScheduleOptions {
   readonly history: HistoryStore;
-  /** How many sources to sync at the same time. Default 4. */
+  /** How many sources to sync at the same time. Default 4. Use 1 with `echoes`. */
   readonly concurrency?: number;
   /** Default: the system clock. */
   readonly now?: () => Date;

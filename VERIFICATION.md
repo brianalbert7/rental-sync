@@ -6,8 +6,8 @@ Run everything with `npm run verify`. Last run 16 December 2026 on macOS with No
 |---|---|
 | Lint and formatting (Biome) | Pass |
 | Types (TypeScript 7, strict) | Pass |
-| Tests (Vitest) | 244 pass |
-| Coverage | 98% statements, 93% branches |
+| Tests (Vitest) | 283 pass |
+| Coverage | 98% statements, 94% branches |
 | Packed package installed in an empty project: `import`, `require`, types | Pass |
 | Next.js 16.5.2, React 18, TypeScript 5.9: production build that runs a sync with the SQLite store (by hand) | Pass |
 | `npm audit` | 0 vulnerabilities |
@@ -34,6 +34,10 @@ Run everything with `npm run verify`. Last run 16 December 2026 on macOS with No
 | Private addresses, DNS rebinding, redirects | `download.test.ts`: "addresses", "redirects" |
 | Size, time, cut-short bodies, certificates | `download.test.ts`: "responses", "time and trust" |
 | Retries, recovery, stale feeds, scheduling | `schedule.test.ts` |
+| Outbound calendars: exact text, dates only, read back correctly | `outbound.test.ts` |
+| Never send a site its own blocks; our own events returning | `outbound.test.ts` |
+| Cancelled stays do not live on between sites | `loops.test.ts` |
+| Conflict reports | `conflicts.test.ts`: "reportConflicts" |
 | Stores: atomic saves, revisions, restart | `stores.test.ts`, the same cases for each store |
 
 The download tests use a real HTTPS server on this machine, with a certificate made for each run. They need `openssl`. Only the name lookup, the port and the trusted certificate are replaced.
@@ -46,15 +50,28 @@ The download tests use a real HTTPS server on this machine, with a certificate m
 2. Only approved nights were opened, none of them in the past, and only after a complete read.
 3. Planning the same feed again changes nothing.
 
+`loops.test.ts` simulates two or three sites that import our calendar and leave it out of their own, keep our IDs, use their own ID, or invent a new one each time. In 1,000 random histories of bookings and cancellations, with every release approved:
+
+1. Every real booking is blocked here from the first read.
+2. Once things settle, exactly the real bookings are blocked.
+3. Each site has been told about every booking it does not know itself.
+
+The same file shows that a cancelled stay does live on when the protection is off, so the test is able to fail.
+
 Range arithmetic and conflict detection are also compared with slow, obvious versions that list every night.
 
 ## Do the tests notice mistakes?
 
-Coverage shows which lines ran, not whether a test would fail if they were wrong. So 26 deliberate bugs were put into a copy of the code, one at a time, in the lines that matter most.
+Coverage shows which lines ran, not whether a test would fail if they were wrong. So, as a one-time exercise outside `npm run verify`, 26 deliberate bugs were put into a copy of the code, one at a time, in the lines that matter most.
 
 - First run: 22 were caught. Three of the others showed real gaps: approvals when only the nights changed, times just after a clock change, and a pattern that became extremely slow on hostile files. Tests were added.
 - Now: 25 are caught. The last removes a check for unclosed sections that ical.js also makes, so behaviour does not change.
 
 Phase 2 repeated this with 25 bugs in the download, storage and retry code. 24 were caught at first; a test was added for the last. The download tests also found a real bug while being written: a timeout in the middle of a file was reported as a file cut short.
 
-This was a one-time exercise and is not part of `npm run verify`.
+Phase 3 repeated it with 22 bugs in the new code. Three survived, and looking at them revealed a real fault: a copy that got a new ID at every read was never treated as real, however long it stayed. The code was corrected, tests were added, and all 22 are now caught.
+
+## The demo in a browser
+
+All four stories, approving releases, a feed that is down for 12 hours, booking and clearing were run through the page's own buttons in a Chromium browser. The layout was checked on desktop and phone widths, in dark and light. No console errors. It was not tried in Safari or Firefox, or with a screen reader. This was done by hand.
+

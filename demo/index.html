@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rental Sync demo</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#e9f0f2, #0d1c24);
+  --sheet: light-dark(#fbfdfd, #14272f);
+  --ink: light-dark(#0f2b38, #e2edf0);
+  --quiet: light-dark(#4c6671, #9bb3bc);
+  --rule: light-dark(#cbd9de, #29414b);
+  --stay: light-dark(#0f5f73, #58b3c9);
+  --on-stay: light-dark(#ffffff, #08212a);
+  --wait: light-dark(#f2c14e, #d9a62e);
+  --on-wait: #2b2000;
+  --clash: light-dark(#c2372e, #ff8a7d);
+  font: 16px/1.5 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1180px; padding: 28px 20px 64px; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+h2 { font-size: 1.05rem; margin: 0 0 10px; }
+p { margin: 0; max-width: 68ch; }
+.quiet { color: var(--quiet); }
+button { font: inherit; color: inherit; cursor: pointer; }
+.action { background: var(--sheet); border: 1px solid var(--quiet); border-radius: 6px; padding: 7px 14px; }
+.action:hover { border-color: var(--ink); }
+.primary { background: var(--stay); border-color: var(--stay); color: var(--on-stay); font-weight: 600; }
+.tries { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
+#story { min-height: 3em; margin-bottom: 18px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+#clock { font-variant-numeric: tabular-nums; }
+
+.scroll { overflow-x: auto; background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; }
+.board { min-width: 980px; }
+.row { display: grid; grid-template-columns: 190px 1fr; border-top: 1px solid var(--rule); }
+.row.group { border-top: 2px solid var(--quiet); }
+.row:first-child { border-top: 0; }
+.name { position: sticky; left: 0; z-index: 3; background: var(--sheet); padding: 8px 12px; border-right: 1px solid var(--rule); font-size: .9rem; line-height: 1.3; }
+.name strong { display: block; font-size: 1rem; }
+.lane { position: relative; height: 44px; display: grid; grid-template-columns: repeat(var(--days), 1fr); }
+.lane.head { height: 30px; font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.day { border: 0; border-left: 1px solid var(--rule); background: none; padding: 0; min-width: 0; }
+.key > span { display: inline-flex; align-items: center; gap: 7px; }
+.lane.head > span { text-align: center; line-height: 30px; }
+.day:first-child { border-left: 0; }
+button.day:hover { background: color-mix(in srgb, var(--stay) 18%, transparent); }
+/* A stay runs from the middle of the arrival day to the middle of the departure day. */
+.stay { position: absolute; top: 8px; height: 28px; border: 0; border-radius: 4px; background: var(--stay); color: var(--on-stay); font-size: .78rem; line-height: 28px; padding: 0 6px; text-align: left; white-space: nowrap; overflow: hidden; z-index: 1; }
+button.stay:hover { filter: brightness(1.15); }
+.stay.imported, .stay.copy { background: var(--sheet); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--stay); }
+.stay.copy { background: repeating-linear-gradient(90deg, transparent 0 5px, color-mix(in srgb, var(--stay) 30%, transparent) 5px 7px), var(--sheet); }
+.stay.waiting { background: var(--wait); color: var(--on-wait); box-shadow: none; }
+.stay.clash { top: 4px; height: 36px; background: none; box-shadow: inset 0 0 0 3px var(--clash); z-index: 2; pointer-events: none; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0 28px; font-size: .88rem; }
+.key i.stay { position: static; width: 30px; height: 15px; display: inline-block; padding: 0; }
+
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 28px 36px; }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+li { padding: 10px 0; border-top: 1px solid var(--rule); }
+li .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#log { max-height: 340px; overflow-y: auto; }
+#log time { color: var(--quiet); font-variant-numeric: tabular-nums; margin-right: 8px; }
+.sites { display: grid; gap: 16px; }
+fieldset { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 14px 14px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+legend { font-weight: 600; padding: 0 6px; }
+label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select { font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--quiet); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
+pre { margin: 8px 0 0; padding: 12px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; overflow-x: auto; font-size: .8rem; line-height: 1.45; }
+button:focus-visible, select:focus-visible, input:focus-visible, .scroll:focus-visible { outline: 3px solid var(--wait); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Two booking sites, one house, and a sync that won’t reopen a night by itself</h1>
+  <p class="quiet">This page runs the real Rental Sync library on made-up sites and stays. Nothing is sent anywhere.</p>
+</header>
+<nav class="tries" id="tries" aria-label="Things to try"></nav>
+<p id="story" role="status"></p>
+<div class="bar">
+  <button class="action primary" id="sync" type="button">Sync (one hour passes)</button>
+  <button class="action" id="day" type="button">Sync for 12 hours</button>
+  <button class="action" id="reset" type="button">Clear everything</button>
+  <span id="clock" class="quiet"></span>
+</div>
+<section class="scroll" aria-label="Calendars for June 2027"><div class="board" id="board"></div></section>
+<div class="key">
+  <span><i class="stay"></i>Stay or block</span>
+  <span><i class="stay imported"></i>Imported from us</span>
+  <span><i class="stay copy"></i>Probably a copy of ours</span>
+  <span><i class="stay waiting"></i>Gone from the feed, still blocked</span>
+  <span><i class="stay clash"></i>Conflict</span>
+</div>
+<div class="columns">
+  <section><h2>Waiting for your approval</h2><ul id="approvals"></ul></section>
+  <section><h2>Conflicts</h2><ul id="conflicts"></ul></section>
+  <section><h2>What happened</h2><ol id="log"></ol></section>
+  <section><h2>The sites</h2><div class="sites" id="sites"></div></section>
+</div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>

@@ -16,12 +16,14 @@ Left, because each needs real feeds used with their owners' permission:
 - Whether repeating events must be expanded
 - A ready-made approval rule, such as "missing for 48 hours and not the whole feed"
 
-## Phase 3: Outbound and loops
+## Phase 3: Outbound and loops (done)
 
 - Outbound calendar with dates only, and no guest details
 - Conflict reports
 - Loop prevention: recognise our own events when another site sends them back
 - Interactive demonstration with made-up data
+
+Still to confirm with real feeds: whether any platform exports the nights it imported, and under which IDs.
 
 ## Phase 4: Release
 

@@ -1,8 +1,8 @@
 # Rental Sync
 
-Reads vacation rental calendars (iCalendar, `.ics`) and works out what changed, without ever quietly reopening a night.
+Keeps vacation rental calendars (iCalendar, `.ics`) in step between sites, without ever quietly reopening a night.
 
-> **Status: Phase 2 of 5, nearly done.** It downloads feeds, plans changes, retries and keeps history. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
+> **Status: Phase 3 of 5 done.** It reads feeds, plans changes, reports conflicts and writes calendars for other sites. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
 
 ## The problem
 
@@ -13,7 +13,18 @@ A rental listed on several sites keeps its calendars in step through iCalendar l
 - 2 a.m. on the 11th in UTC is still the evening of the 10th in Florida.
 - A site that gives its events new IDs can look like every booking was cancelled and remade.
 
+- Two sites that import each other's calendars can keep a cancelled stay alive for ever.
+
 Rental Sync follows one rule: **new nights are blocked at once, but a night is reopened only when your code approves that exact release.**
+
+## See it work
+
+```bash
+npm ci
+npm run demo
+```
+
+Then open http://localhost:4173. Two made-up booking sites and one house run on the real library. Cancel a booking, break a feed, or let the sites copy each other, and watch what stays blocked.
 
 ## Example
 
@@ -60,6 +71,38 @@ const results = await syncDue([{ ...request, everyMs: HOUR }], { history: store 
 freshness(await store.state("beach-house/airbnb"), new Date(), 6 * HOUR);
 ```
 
+### Sending your calendar to other sites
+
+Give each site its **own** calendar. It holds your nights and the other sites' nights, but never that site's own.
+
+```ts
+import { outboundRanges, writeCalendar } from "rental-sync";
+
+const ranges = outboundRanges(occupancies, { propertyId, destination: "beach-house/vrbo", today });
+const text = writeCalendar(ranges, { calendarId: "beach-house-vrbo", now: new Date() });
+```
+
+`occupancies` are your own stays plus every stored block (`occupancyOf(block, propertyId)`). The file holds dates and "Not available", nothing else. When you serve it:
+
+- Use a long random link that ends in `.ics`. Airbnb requires that ending.
+- If your data cannot be read, answer with an error, never an empty calendar. The site may take "empty" to mean "all free".
+- Keep each `calendarId` for good. It is part of the event IDs and can be seen by the site, so it must not be a secret.
+
+### Stopping loops
+
+Pass two more options to `syncSource` or `syncDue`:
+
+```ts
+{
+  ...request,
+  ownCalendarIds: ["beach-house-airbnb", "beach-house-vrbo"],
+  // Only for a site that puts imported nights into its own calendar under new IDs.
+  echoes: { sent: async () => nightsWeSendTo("beach-house/airbnb") },
+}
+```
+
+The first skips our own events when they come back. The second marks blocks that are probably copies of ours: they still block, but are not passed on. It is a guess, with a cost described in [decision 18](ARCHITECTURE.md). With `syncDue`, also pass `concurrency: 1`, so that each read sees the result of the one before. And do not connect two sites directly to each other as well as through Rental Sync.
+
 `syncSource` joins smaller pure functions that you can also use alone:
 
 | Function | Does |
@@ -67,6 +110,7 @@ freshness(await store.state("beach-house/airbnb"), new Date(), 6 * HOUR);
 | `readFeed(text, options)` | Text to claimed nights, plus every problem found |
 | `planSync(input)` | Claimed nights and stored blocks to a list of changes |
 | `findConflicts(occupancies)` | Nights claimed more than once at a property |
+| `reportConflicts(occupancies, options)` | The same, from today on, with a sentence for a person |
 | `unavailableRanges(occupancies, propertyId)` | Nights taken by anything at all |
 
 ## What it does with trouble
@@ -101,7 +145,7 @@ npm ci
 npm run verify
 ```
 
-`verify` runs lint, type checks, tests with coverage, and installs the packed package into an empty project. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
+`verify` runs lint, type checks, tests with coverage, builds the demo, and installs the packed package into an empty project. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
 
 ## More
 
