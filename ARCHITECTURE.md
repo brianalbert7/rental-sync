@@ -16,8 +16,12 @@ calendar text ──► parse ──► read ──► plan ──► commit
 | `src/plan.ts` | Compares a reading with stored blocks | yes |
 | `src/conflicts.ts` | Overlaps across sources and the host's own stays | yes |
 | `src/dates.ts`, `src/time-zone.ts` | Calendar days, ranges, zones | yes |
-| `src/store.ts` | The storage interface, and one in-memory version | no |
-| `src/sync.ts` | Runs the steps in order | no |
+| `src/history.ts` | Source state, freshness, how long to wait | yes |
+| `src/store.ts` | The storage interface, and in-memory versions | no |
+| `src/sync.ts` | Runs the steps in order for one source | no |
+| `src/schedule.ts` | Runs the sources that are due | no |
+| `src/node/download.ts`, `address.ts` | Secure download (`rental-sync/fetch`) | no |
+| `src/node/sqlite.ts` | SQLite storage (`rental-sync/sqlite`) | no |
 
 "Pure" means the same input always gives the same output: no clock, network or database. The decisions that can lose someone money are all in pure functions, so they can be tested with thousands of generated cases in under a second. Everything that can fail for outside reasons (`CalendarInput`, `BlockStore`, the clock) is passed in by the caller. This is *dependency injection*; here it needs no framework, only function arguments.
 
@@ -86,7 +90,44 @@ Trying it on damaged files first showed three things to guard against: it accept
 
 `commit(plan, revision)` must do nothing if the stored blocks have changed since `load`. This is *optimistic concurrency*: no lock is held while a slow site answers. The store is loaded *before* the calendar is read, so an old download that arrives late cannot overwrite a newer one.
 
-### 9. Other choices
+### 9. Addresses are checked while connecting
+
+A server that downloads any link it is given can be sent to places only it can reach, such as a cloud's credential service at `169.254.169.254`. This is *server-side request forgery* (SSRF).
+
+The obvious defence, looking up the name, checking the address, then calling `fetch`, has a hole: `fetch` looks the name up again, and an attacker's DNS can give a different answer (*DNS rebinding*). Here the check is inside the lookup that the connection itself uses, so there is no second answer. This is why the code uses `node:https`: it accepts a lookup function, and built-in `fetch` does not.
+
+- IPv4 blocks a list of special ranges. IPv6 allows only the public range, so anything unusual is refused without being named.
+- If a name has one public and one private address, it is refused.
+- Each redirect is treated as a new link. Links to bare addresses, other ports or plain HTTP are refused.
+- Bodies are requested uncompressed, so a tiny file cannot unpack into a huge one.
+
+*Cost:* no proxy support, and no networks that reach IPv4 through NAT64.
+
+### 10. Retries are stored, not slept
+
+After a failure, the next attempt time is saved and the process moves on. Waits double from one minute up to the normal interval, with a random part so that sources that failed together do not return together. `Retry-After` is respected. A wrong link (404, 401) waits the full interval, since only a person can fix it.
+
+The alternative, waiting inside the process, loses the retry if the process stops and costs money on serverless hosts.
+
+*Cost:* the host must call `syncDue` often enough. Two overlapping calls may read the same feed twice; the revision check keeps that harmless.
+
+### 11. Blocks first, then history
+
+They are two writes. If the process stops between them, the source looks older than it is and is read again. The other order could call a source fresh when its bookings were never saved.
+
+### 12. Freshness has four answers
+
+`never-read`, `stale`, `incomplete` and `current`. "We don't know" must not look like "nothing is booked". One thing cannot be seen from here: a site that keeps serving an old copy of its own calendar.
+
+### 13. Errors carry facts, not causes
+
+Network errors name the host, and some include the whole link. `CalendarUnavailable` keeps a code, whether a retry may help, and the HTTP status. Debugging is a little harder; the link stays out of the logs.
+
+### 14. Separate entry points
+
+`rental-sync` imports nothing from Node, so it can be used where Node's modules do not exist. `rental-sync/fetch` and `rental-sync/sqlite` need Node. Node 22 prints a warning that its SQLite module is experimental.
+
+### 15. Other choices
 
 - **ES modules only.** Every supported Node version can also `require` them.
 - **`private: true`** in `package.json` makes an accidental `npm publish` fail. Remove it in Phase 4.
@@ -94,23 +135,25 @@ Trying it on damaged files first showed three things to guard against: it accept
 
 ## Fitting it into an application
 
-The host provides a `CalendarInput`, a `BlockStore` over its own database, and an approval policy. It must also:
+The host provides a `BlockStore` and `HistoryStore` over its own database, an approval policy, and something that calls `syncDue`. `src/node/sqlite.ts` is the example to follow; run the cases in `test/stores.test.ts` against a new store. It must also:
 
 1. Keep external blocks apart from its own reservations and manual blocks. Rental Sync never sees those and so cannot delete them.
 2. Treat a release as "this source no longer needs the night". The night is available only if nothing else holds it: see `unavailableRanges`.
 3. Check who may see or change a source. Rental Sync knows nothing about users or tenants.
-4. Not turn an external event into a confirmed reservation or a guest record.
+4. Store links encrypted, and decide who may enter one.
+5. Delete old attempts and past blocks when it no longer wants them.
+6. Not turn an external event into a confirmed reservation or a guest record.
 
 ## What the platforms document
 
-Read on 16 December 2026. Nothing here is built into the code yet.
+Read on 16 December 2026. No behaviour is specific to one platform yet.
 
 | Source | Says | So |
 |---|---|---|
 | [Airbnb: sync calendars](https://www.airbnb.com/help/article/99) | Imports refresh about every 3 hours. Up to 2 years are imported. An imported link must end in `.ics` | Never promise real time. Phase 3 links need that ending |
 | Same page | Its calendar also shows nights blocked by advance notice, preparation time and minimum stays | An event is not a booking. Such blocks may come and go, so expect some routine release proposals |
-| [Vrbo: import a calendar](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar) | Syncs every 30 minutes. Five calendars per property. Change `webcal` links to `https` | Phase 2 should accept `webcal` links |
+| [Vrbo: import a calendar](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar) | Syncs every 30 minutes. Five calendars per property. Change `webcal` links to `https` | `webcal` links are accepted |
 | Same page | Export can include tentative bookings, shown as blocked | Tentative means blocked |
 | [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545) | End dates are exclusive. A date with no end lasts one day. UIDs are unique | Decisions 4 and 5 |
 
-**Not confirmed.** Neither page says what exported events contain, whether UIDs are stable, or whether past stays are dropped. Vrbo's separate export page and Booking.com's calendar page refused automated reading. The code depends on none of these; check them with real feeds in Phase 2.
+**Not confirmed.** Neither page says what exported events contain, whether UIDs are stable, or whether past stays are dropped. Vrbo's separate export page and Booking.com's calendar page refused automated reading. The code depends on none of these; check them with real feeds, using `npm run inspect-feed`.

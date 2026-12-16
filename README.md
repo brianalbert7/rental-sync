@@ -2,7 +2,7 @@
 
 Reads vacation rental calendars (iCalendar, `.ics`) and works out what changed, without ever quietly reopening a night.
 
-> **Status: Phase 1 of 5.** The core is built and tested against made-up calendars. It does not download feeds yet, has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
+> **Status: Phase 2 of 5, nearly done.** It downloads feeds, plans changes, retries and keeps history. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
 
 ## The problem
 
@@ -18,13 +18,16 @@ Rental Sync follows one rule: **new nights are blocked at once, but a night is r
 ## Example
 
 ```ts
-import { approveReleases, MemoryBlockStore, syncSource } from "rental-sync";
+import { approveReleases, syncSource } from "rental-sync";
+import { remoteCalendar } from "rental-sync/fetch";
+import { SqliteStore } from "rental-sync/sqlite";
 
+const store = new SqliteStore("calendars.db"); // or your own database
 const request = {
   sourceId: "beach-house/airbnb",
   propertyTimeZone: "America/New_York",
-  input: { read: async () => icsText }, // you supply the text
-  store: new MemoryBlockStore(), // or your own database
+  input: remoteCalendar(feedLink), // the link is a password: keep it secret
+  store,
 };
 
 const outcome = await syncSource(request);
@@ -41,6 +44,22 @@ if (outcome.status === "saved" || outcome.status === "unchanged") {
 }
 ```
 
+Set `preview: true` to see the plan without saving anything.
+
+### On a schedule
+
+Call `syncDue` every few minutes from cron or any other scheduler. It reads only the sources whose time has come, retries failures more and more slowly, and records what happened.
+
+```ts
+import { freshness, syncDue } from "rental-sync";
+
+const HOUR = 60 * 60 * 1000;
+const results = await syncDue([{ ...request, everyMs: HOUR }], { history: store });
+
+// "current", "incomplete", "stale" or "never-read"
+freshness(await store.state("beach-house/airbnb"), new Date(), 6 * HOUR);
+```
+
 `syncSource` joins smaller pure functions that you can also use alone:
 
 | Function | Does |
@@ -54,7 +73,7 @@ if (outcome.status === "saved" || outcome.status === "unchanged") {
 
 | The feed is | Result |
 |---|---|
-| Unreachable, empty, cut short, a web page, or malformed | Nothing changes |
+| Unreachable, too slow, too large, empty, cut short, a web page, or malformed | Nothing changes |
 | Partly understood (repeating events, unknown time zone, impossible date…) | What was understood is blocked, the rest is reported, nothing is released |
 | Valid, with an event missing, cancelled or moved | New nights are blocked; old nights stay blocked and wait for approval |
 | Valid, but everything vanished | As above, and marked `wholeFeedVanished` |
@@ -66,6 +85,12 @@ if (outcome.status === "saved" || outcome.status === "unchanged") {
 - **It does not know what is a booking.** Feeds also contain owner blocks and preparation days. An event means "unavailable", nothing more.
 - **It does not expand repeating events.** They are reported, and stop releases, but only the first dates are blocked.
 - **It keeps no guest details.** Names, summaries and descriptions are never returned or put in error messages. An event's ID is kept, because identity depends on it.
+
+## Downloading safely
+
+A link typed in by a user can point a server at its own private network. `rental-sync/fetch` allows only HTTPS on the standard port, checks every address at the moment it connects, checks again at each redirect, and limits time, size and redirects. Errors never contain the link. `allowHost` narrows it to the sites you expect.
+
+It connects directly and ignores proxy settings.
 
 ## Development
 

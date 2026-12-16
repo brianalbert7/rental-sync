@@ -6,15 +6,15 @@ Each phase ends with a review before the next one starts.
 
 Parsing, validation, nights, identity, sync planning, conflict detection, and the interfaces for input and storage.
 
-## Phase 2: Fetching and state
+## Phase 2: Fetching and state (nearly done)
 
-- Secure download: HTTPS only; every address checked, at every redirect, against private networks; limits on time, size and redirects; a short response treated as a failure; links never logged
-- Provider adapters for link formats, checked against real feeds used with their owners' permission
-- Sync state: last success, last attempt, history
-- Retries with growing, randomised delays; respect for `Retry-After`
-- Stale feed detection and reconciliation
-- Ready-made approval rules, such as "missing for 48 hours and not the whole feed"
-- Decide from real feeds whether repeating events must be expanded
+Done: secure download, sync state and history, retries, stale feed detection, scheduling, previews, and a SQLite store.
+
+Left, because each needs real feeds used with their owners' permission:
+
+- Provider adapters: which hosts each platform's links use, and anything odd about its events
+- Whether repeating events must be expanded
+- A ready-made approval rule, such as "missing for 48 hours and not the whole feed"
 
 ## Phase 3: Outbound and loops
 
