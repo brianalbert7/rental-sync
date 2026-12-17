@@ -7,6 +7,10 @@ updates:
     # Most malicious releases are found within days.
     cooldown:
       default-days: 7
+    ignore:
+      # Must match the oldest Node we support, or newer features would compile.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       development:
         dependency-type: development
