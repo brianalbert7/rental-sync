@@ -230,6 +230,13 @@ describe("feeds that failed or were only partly understood", () => {
     expect(s.blocks().map((block) => block.key)).toEqual(["uid:b", "uid:z"]);
   });
 
+  it("incomplete: stores nights once when two new events in one feed share them", () => {
+    const s = source();
+    const [a, b] = [stay("a", "2027-06-10", "2027-06-15"), stay("b", "2027-06-11", "2027-06-13")];
+    s.sync(calendar(unreadable, a, b));
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:a"]);
+  });
+
   it("incomplete: leaves a waiting release as it was", () => {
     const s = source();
     s.sync(calendar(A, B));

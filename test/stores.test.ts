@@ -177,6 +177,11 @@ it("one stretch of trouble has one beginning, whatever goes wrong in it", () => 
   expect(since).toEqual([null, began, began, began, began, null]);
 });
 
+it("losing to another sync does not begin a stretch of trouble", () => {
+  const lost = nextState(null, attempt("2027-06-01T10:00:00.000Z", { result: "superseded" }));
+  expect(lost.incompleteSince).toBeNull();
+});
+
 it("losing to another sync neither counts as a failure nor clears one", () => {
   const failed = nextState(null, attempt("2027-06-01T10:00:00.000Z", { result: "rejected" }));
   const lost = nextState(failed, attempt("2027-06-01T11:00:00.000Z", { result: "superseded" }));
