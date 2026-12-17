@@ -406,7 +406,7 @@ describe("for any sequence of feeds", () => {
       }),
       { numRuns: 1_000 },
     );
-  });
+  }, 60_000);
 
   it("an approval opens no night that was claimed again after the owner saw it", () => {
     // Two events that keep growing, shrinking and swapping nights.
@@ -450,5 +450,6 @@ describe("for any sequence of feeds", () => {
       }),
       { numRuns: 3_000 },
     );
-  });
+    // Fewer runs miss the faults this is for. GitHub's machines need longer for them.
+  }, 60_000);
 });
