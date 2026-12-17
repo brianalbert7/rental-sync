@@ -45,12 +45,12 @@ An event that disappears is weak evidence: the feed may be broken, the link may 
 "Did it parse?" is not a yes-or-no question.
 
 - **Rejected:** the file cannot be trusted, or not one event in it could be used. Use nothing. This includes an event inside another, or two that have run together: where one event ends is no longer certain, so none of them is.
-- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released. 
+- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released.
+- **Complete:** absence means something, though still not proof.
 
 A site that gives its events new IDs at every read would add them all again, every hour, for as long as the feed stays incomplete. So a new event is not stored if events that this read did not show already hold its nights, with the same copy mark and not waiting for a release. All three conditions matter: without the first, two bookings on the same nights would look like one; without the second, a site's own booking could stay hidden from your other sites behind an old copy of yours; without the third, an approval given earlier could open nights that were claimed again since.
 
 *Cost:* on such a site, a second booking for nights that are already held cannot be told from a new ID, and shows up only at the next complete read.
-- **Complete:** absence means something, though still not proof.
 
 A permanently odd feed, such as one with a repeating event, is therefore always incomplete and never releases anything. That is deliberate. The issues say what to fix.
 
@@ -154,14 +154,14 @@ When an event comes back with our ID and the dates in that ID, it says nothing n
 
 A site may export what it imported under IDs of its own. With two such sites, a cancelled stay lives on: each shows its copy of the other's copy. `loops.test.ts` shows this happening when the protection is off.
 
-Nothing in the file says "this is a copy", so `echoes` works from timing. If a *new* block holds only nights we were already sending to that site, it is marked. A marked block still blocks its nights, but is left out of every outbound calendar, and that breaks the circle. A block that was there before we sent its nights is the original and is never marked.
+Nothing in the file says "this is a copy", so `echoes` works from timing. If a *new* block holds only nights we were already sending to that site, it is marked. A marked block still blocks its nights, but is left out of every outbound calendar, and that breaks the circle. A block that was there before we sent its nights is the original and is never marked, as long as it keeps its ID. Renamed, it looks new. In an incomplete read the new ID may not be stored (decision 2), so the first complete read is when it counts as new.
 
 A mark can be wrong: two guests may really have booked the same nights. So:
 
 - A marked block still blocks here and is listed as a conflict.
 - It loses the mark at once if it gains a night we never sent.
 - When we stop sending the nights, a copy should vanish. If it is still there after `graceMs` (6 hours by default), it is treated as real. Set this longer than the site takes to refresh.
-- `verdict` lets a person say "own" or "copy".
+- `verdict` lets a person say "own" or "copy". "Own" also works on a block that the site no longer shows.
 
 *Cost:* suppose a real booking is marked, and the other stay is then cancelled. For up to the grace period, other sites are not told about the real one. That is why `echoes` is off unless the host turns it on, for sites known to do this. Whether Airbnb or Vrbo do is not confirmed.
 

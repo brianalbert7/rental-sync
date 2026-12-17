@@ -165,7 +165,8 @@ export function planSync(input: PlanInput): SyncPlan {
     // gives its events new IDs at every read, each read would add them all
     // again. The next complete read sorts out which event has the nights.
     if (!complete && before === null && alreadyHeld(claim, echo)) continue;
-    let pendingRelease = unclaimed.length > 0 ? (before?.pendingRelease ?? null) : null;
+    let pendingRelease =
+      unclaimed.length > 0 ? withoutNights(before?.pendingRelease ?? null, claim) : null;
 
     if (complete && unclaimed.length > 0) {
       // Another event of this same feed still holds these nights, so dropping
@@ -262,6 +263,16 @@ function heldByAbsentEvents(absent: readonly ExternalBlock[]) {
   };
 }
 
+/** Nights that are claimed again no longer wait. If they vanish once more, that is a new question. */
+function withoutNights(
+  pending: PendingRelease | null,
+  claim: readonly DateRange[],
+): PendingRelease | null {
+  if (pending === null || intersectRanges(pending.ranges, claim).length === 0) return pending;
+  const ranges = subtractRanges(pending.ranges, claim);
+  return ranges.length > 0 ? { ...pending, ranges } : null;
+}
+
 /** Keep the first date of a release that is still the same one, so a host can see how long it has waited. */
 function continuePending(known: PendingRelease | null, found: PendingRelease): PendingRelease {
   const same =
@@ -282,9 +293,11 @@ function markEcho(
 ): EchoMark | null {
   const { echoes, now } = input;
   const known = before?.echo ?? null;
-  if (!echoes || claim.length === 0) return known;
+  if (!echoes) return known;
   const verdict = echoes.verdict?.(key);
+  // Also for a block this read did not show: it may hold nights for a renamed event.
   if (verdict === "own") return null;
+  if (claim.length === 0) return known;
   if (verdict === "copy") return known ?? { unsentSince: now.toISOString() };
   const within = (nights: readonly DateRange[]) => subtractRanges(claim, nights).length === 0;
 

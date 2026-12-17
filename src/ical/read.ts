@@ -217,7 +217,7 @@ function readEvent(
   }
 
   const recurs = ["rrule", "rdate", "exdate", "exrule", "recurrence-id"].some(get);
-  if (recurs) {
+  if (recurs && !repeated) {
     note(
       "unsupported-recurrence",
       "Repeating events are not supported. Only this entry's own dates are used.",
@@ -230,7 +230,8 @@ function readEvent(
     get("duration"),
     calendar,
     options,
-    note,
+    // With that problem the dates only say where it is.
+    repeated ? () => {} : note,
     dates,
   );
   if (!range || repeated) return result("", null, null, false);

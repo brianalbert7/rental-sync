@@ -148,6 +148,15 @@ describe("what is not understood is reported, and makes the reading incomplete",
     expect(
       where(start, "DTEND;VALUE=DATE:20270612", "STATUS:CONFIRMED", "STATUS:CANCELLED"),
     ).toEqual(["2027-06-10", "2027-06-12"]);
+    const repeated = event(
+      "UID:a",
+      start,
+      "STATUS:CONFIRMED",
+      "STATUS:CANCELLED",
+      "RRULE:FREQ=DAILY",
+    );
+    // Nothing of such an event is used, so nothing may say that it is.
+    expect(codes(read(calendar(repeated, good)))).toEqual(["repeated-property"]);
     const twice = calendar(
       stay("a", "2027-06-10", "2027-06-12"),
       stay("a", "2027-06-20", "2027-06-22"),

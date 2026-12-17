@@ -354,35 +354,73 @@ describe("with random bookings and cancellations", () => {
   }, 60_000);
 });
 
-it("a partly unreadable site's own booking still reaches other sites, where our copy was", () => {
+describe("a partly unreadable site that gives its events new IDs", () => {
   const nights = [dateRange("2027-07-01", "2027-07-05")];
-  let blocks: ExternalBlock[] = [];
-  const read = (id: string, hours: number, sent: readonly DateRange[]) => {
-    const plan = planSync({
-      sourceId: "one",
-      stored: blocks,
-      reading: readFeed(
-        calendar(
-          stay(id, "2027-07-01", "2027-07-05"),
-          event("UID:broken", "DTSTART;VALUE=DATE:20270231"),
-        ),
-        NEW_YORK,
-      ),
-      now: new Date(START + hours * HOUR),
-      today: TODAY,
-      echoes: { sent },
-    });
-    blocks = applyPlan(blocks, plan);
-    return outboundRanges(
-      blocks.map((block) => occupancyOf(block, "p")),
-      { propertyId: "p", destination: "two", today: TODAY },
-    );
-  };
+  const broken = event("UID:broken", "DTSTART;VALUE=DATE:20270231");
 
-  expect(read("copy", 0, nights)).toEqual([]);
-  // Our stay is cancelled. The site still shows the nights, under new IDs.
-  for (let hour = 1; hour <= 6; hour++) expect(read(`new${hour}`, hour, [])).toEqual([]);
-  for (let hour = 7; hour <= 50; hour++) expect(read(`new${hour}`, hour, [])).toEqual(nights);
-  // The copy, the start of its grace period, and the site's own booking.
-  expect(blocks).toHaveLength(3);
+  /** One source, read at a chosen hour. Returns what its blocks make us publish to another site. */
+  function site() {
+    let blocks: ExternalBlock[] = [];
+    return {
+      blocks: () => blocks,
+      read(id: string, hours: number, echoes: EchoOptions, partial = true) {
+        const text = calendar(
+          stay("other", "2027-09-01", "2027-09-02"),
+          stay(id, "2027-07-01", "2027-07-05"),
+          ...(partial ? [broken] : []),
+        );
+        const plan = planSync({
+          sourceId: "one",
+          stored: blocks,
+          reading: readFeed(text, NEW_YORK),
+          now: new Date(START + hours * HOUR),
+          today: TODAY,
+          echoes,
+        });
+        blocks = applyPlan(blocks, plan);
+        const published = outboundRanges(
+          blocks.map((block) => occupancyOf(block, "p")),
+          { propertyId: "p", destination: "two", today: TODAY },
+        );
+        return published.filter((range) => range.start === "2027-07-01");
+      },
+    };
+  }
+
+  it("has its own booking published where a copy of ours was", () => {
+    const s = site();
+    expect(s.read("copy", 0, { sent: nights })).toEqual([]);
+    // Our stay is cancelled. The site still shows the nights, under new IDs.
+    for (let hour = 1; hour <= 6; hour++)
+      expect(s.read(`new${hour}`, hour, { sent: [] })).toEqual([]);
+    for (let hour = 7; hour <= 50; hour++)
+      expect(s.read(`new${hour}`, hour, { sent: [] })).toEqual(nights);
+    // "other", the copy, the start of its grace period, and the site's own booking.
+    expect(s.blocks()).toHaveLength(4);
+  });
+
+  // The known limit in decision 18. It must end with the grace period.
+  it.each([true, false])(
+    "may have a renamed booking taken for a copy, for a while (%s)",
+    (partial) => {
+      const s = site();
+      expect(s.read("booked", 0, { sent: [] }, false)).toEqual(nights);
+      if (partial) expect(s.read("renamed", 1, { sent: [] })).toEqual(nights);
+      // We happen to have a stay on the same nights, which is then cancelled.
+      expect(s.read("renamed", 2, { sent: nights }, false)).toEqual([]);
+      expect(s.read("renamed", 3, { sent: [] }, false)).toEqual([]);
+      expect(s.read("renamed", 8, { sent: [] }, false)).toEqual([]);
+      expect(s.read("renamed", 9, { sent: [] }, false)).toEqual(nights);
+    },
+  );
+
+  it("lets a person correct a mark on a block that the read did not show", () => {
+    const s = site();
+    s.read("first", 0, { sent: nights });
+    expect(s.read("second", 1, { sent: nights })).toEqual([]);
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:first", "uid:other"]);
+    const verdict = (key: string) => (key === "uid:first" ? "own" : undefined);
+    expect(s.read("third", 2, { sent: nights, verdict })).toEqual(nights);
+    expect(s.read("fourth", 3, { sent: nights })).toEqual(nights);
+  });
 });

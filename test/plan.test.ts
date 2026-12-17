@@ -253,6 +253,19 @@ describe("feeds that failed or were only partly understood", () => {
     expect(s.nights()).toContain("2027-06-10/2027-06-15");
   });
 
+  it("incomplete: an approval from before cannot open nights if some of them came back", () => {
+    const s = source();
+    s.sync(calendar(A, B));
+    const [seen] = s.sync(calendar(B)).awaitingApproval;
+    s.sync(calendar(unreadable, B, stay("a", "2027-06-10", "2027-06-12")));
+    expect(short(s.blocks()[0]?.pendingRelease?.ranges ?? [])).toEqual(["2027-06-12/2027-06-15"]);
+    const later = { today: "2027-06-02", approve: approveReleases([seen?.id ?? ""]) };
+    const [asked] = s.sync(calendar(B), later).awaitingApproval;
+    expect(short(asked?.ranges ?? [])).toEqual(["2027-06-10/2027-06-15"]);
+    expect(asked?.id).not.toBe(seen?.id);
+    expect(s.nights()).toContain("2027-06-10/2027-06-15");
+  });
+
   it("incomplete: leaves a waiting release as it was", () => {
     const s = source();
     s.sync(calendar(A, B));
