@@ -62,6 +62,22 @@ describe("files that cannot be trusted are rejected whole", () => {
     ["cut short between events", good.replace("END:VCALENDAR\r\n", ""), "malformed"],
     ["an event closed by the wrong END", good.replace("END:VEVENT", "END:VTODO"), "malformed"],
     ["an event that never ends", good.replace("END:VEVENT\r\n", ""), "malformed"],
+    [
+      "an event inside another event",
+      calendar(
+        event("UID:a", "DTSTART;VALUE=DATE:20270704", stay("b", "2027-08-01", "2027-08-03")),
+      ),
+      "malformed",
+    ],
+    ["a calendar inside a calendar", calendar(good.trim()), "malformed"],
+    [
+      "two events run together",
+      calendar(
+        stay("a", "2027-07-04", "2027-07-06"),
+        stay("b", "2027-08-01", "2027-08-03"),
+      ).replace("END:VEVENT\r\nBEGIN:VEVENT\r\n", ""),
+      "malformed",
+    ],
     ["text after the calendar", `${good}X-EXTRA:1\r\n`, "malformed"],
     ["a line that is not a property", calendar("Pat Example 555-0100"), "malformed"],
     ["version 1.0", good.replace("VERSION:2.0", "VERSION:1.0"), "unsupported-version"],

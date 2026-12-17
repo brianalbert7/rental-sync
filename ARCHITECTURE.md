@@ -44,7 +44,7 @@ An event that disappears is weak evidence: the feed may be broken, the link may 
 
 "Did it parse?" is not a yes-or-no question.
 
-- **Rejected:** the file cannot be trusted. Use nothing.
+- **Rejected:** the file cannot be trusted. Use nothing. This includes an event inside another, or two that have run together: where one event ends is no longer certain, so none of them is.
 - **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released.
 - **Complete:** absence means something, though still not proof.
 

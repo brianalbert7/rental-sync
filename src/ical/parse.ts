@@ -71,10 +71,29 @@ export function parseCalendarText(input: string, maxLength: number): ParseResult
   if (roots.some((root) => root[0] !== "vcalendar")) {
     return fail("malformed", "The file has content outside its calendar.");
   }
+  if (roots.some(([, , children]) => children.some(isTwoEvents))) {
+    return fail("malformed", "Two events have run together, so lines are missing.");
+  }
   return { ok: true, calendars: roots.map(toRawCalendar) };
 }
 
-/** Every BEGIN is closed by its own END, and nothing sits outside a calendar. */
+/** The lines between two events were lost. Others may be lost too, so no event can be relied on. */
+function isTwoEvents([name, properties]: JCalComponent): boolean {
+  const count = (wanted: string) => properties.filter(([found]) => found === wanted).length;
+  return name === "vevent" && count("uid") > 1 && count("dtstart") > 1;
+}
+
+/** RFC 5545, 3.6: these sit directly in a calendar. Inside another section they would go unseen. */
+const TOP_LEVEL = new Set([
+  "VEVENT",
+  "VTODO",
+  "VJOURNAL",
+  "VFREEBUSY",
+  "VTIMEZONE",
+  "VAVAILABILITY",
+]);
+
+/** Every BEGIN is closed by its own END, and every section is where it belongs. */
 function isNested(text: string): boolean {
   const open: string[] = [];
   for (const line of text
@@ -85,7 +104,8 @@ function isNested(text: string): boolean {
     const marker = /^(BEGIN|END):(.*)$/i.exec(line);
     const name = marker?.[2]?.trim().toUpperCase();
     if (marker?.[1]?.toUpperCase() === "BEGIN" && name) {
-      if (open.length === 0 && name !== "VCALENDAR") return false;
+      if ((open.length === 0) !== (name === "VCALENDAR")) return false;
+      if (TOP_LEVEL.has(name) && open.length !== 1) return false;
       open.push(name);
     } else if (marker) {
       if (open.pop() !== name) return false;

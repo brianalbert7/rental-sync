@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org). [RELEASING.md](RELEAS
 First version.
 
 - Read iCalendar feeds into unavailable nights, with a list of every problem found.
+- Reject a whole feed when its structure is damaged, including events nested in or run together with others.
 - Plan changes so that new nights are blocked at once and nights open only when that exact release is approved.
 - Download feeds safely: HTTPS only, no private addresses, limits on size, time and redirects.
 - Retries, history and stale feed detection, driven by the host's own scheduler.
