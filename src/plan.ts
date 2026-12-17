@@ -234,6 +234,8 @@ function continuePending(known: PendingRelease | null, found: PendingRelease): P
   const same =
     known !== null &&
     known.reason === found.reason &&
+    // A warning that comes later must be seen. One already given stays.
+    (known.wholeFeedVanished || !found.wholeFeedVanished) &&
     // Fewer nights is normal: they pass, day by day.
     subtractRanges(found.ranges, known.ranges).length === 0;
   return same ? known : found;

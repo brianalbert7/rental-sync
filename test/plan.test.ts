@@ -139,6 +139,17 @@ describe("removed events", () => {
     expect(s.sync(other).awaitingApproval.map((p) => p.wholeFeedVanished)).toEqual([true, true]);
   });
 
+  it("need a new approval if the rest of the feed vanished since the review", () => {
+    const s = source();
+    s.sync(calendar(A, B));
+    const reviewed = s.sync(calendar(B)).awaitingApproval;
+    expect(reviewed.map((proposal) => proposal.wholeFeedVanished)).toEqual([false]);
+    const approve = approveReleases(reviewed.map((proposal) => proposal.id));
+    const plan = s.sync(calendar(), { approve, today: "2027-06-02" });
+    expect(plan.awaitingApproval.map((p) => p.wholeFeedVanished)).toEqual([true, true]);
+    expect(s.nights()).toContain("2027-06-10/2027-06-15");
+  });
+
   it("need a new approval if only the nights changed since the review", () => {
     const s = source();
     s.sync(calendar(A));
