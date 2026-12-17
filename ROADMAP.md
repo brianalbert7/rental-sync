@@ -29,7 +29,7 @@ Still to confirm with real feeds: whether any platform exports the nights it imp
 
 Done: versioning policy, changelog, release workflow, public API check, private data check, schema version for SQLite.
 
-Left, because each needs the owner's decision: the public repository, the first run of CI on GitHub, and the first version on npm.
+Left, because each needs the owner's decision: the public repository and the first version on npm.
 
 ## Phase 5: First host application
 
