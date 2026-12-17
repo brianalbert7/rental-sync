@@ -180,7 +180,7 @@ export function planSync(input: PlanInput): SyncPlan {
         pendingRelease = null;
       } else {
         const reason = claims.has(key) ? "dates-changed" : (withdrawals.get(key) ?? "missing");
-        pendingRelease = continuePending(before?.pendingRelease ?? null, {
+        pendingRelease = continuePending(pendingRelease, {
           reason,
           since: input.now.toISOString(),
           ranges: opening,

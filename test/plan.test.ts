@@ -299,6 +299,21 @@ describe("a feed that renames its events", () => {
   });
 });
 
+it("an approval from before cannot open a night that came back in a complete read", () => {
+  const s = source();
+  const until = (end: string) => calendar(stay("a", "2027-06-10", end));
+  s.sync(until("2027-06-15"));
+  const [seen] = s.sync(until("2027-06-12")).awaitingApproval;
+  // The night of the 12th comes back. The others wait on, and that is still the same question.
+  const [still] = s.sync(until("2027-06-13"), { today: "2027-06-02" }).awaitingApproval;
+  expect(still?.since).toBe(seen?.since);
+  // It leaves again: a new question.
+  const approve = approveReleases([seen?.id ?? ""]);
+  const [asked] = s.sync(until("2027-06-12"), { today: "2027-06-03", approve }).awaitingApproval;
+  expect(short(asked?.ranges ?? [])).toEqual(["2027-06-12/2027-06-15"]);
+  expect(s.nights()).toEqual(["2027-06-10/2027-06-15"]);
+});
+
 describe("sources are independent", () => {
   it("keeps the same UID from two sources apart", () => {
     const [one, two] = [source("one"), source("two")];
@@ -390,6 +405,50 @@ describe("for any sequence of feeds", () => {
         }
       }),
       { numRuns: 1_000 },
+    );
+  });
+
+  it("an approval opens no night that was claimed again after the owner saw it", () => {
+    // Two events that keep growing, shrinking and swapping nights.
+    const spanArb = fc.option(fc.tuple(fc.integer({ min: 20, max: 23 }), fc.nat({ max: 3 })));
+    const stepArb = fc.record({
+      a: spanArb,
+      b: spanArb,
+      broken: fc.integer({ min: 0, max: 3 }).map((n) => n === 0),
+      answer: fc.option(fc.nat({ max: 3 })),
+    });
+    fc.assert(
+      fc.property(fc.array(stepArb, { minLength: 3, maxLength: 8 }), (steps) => {
+        const s = source();
+        const shown: { id: string; at: number }[] = [];
+        const lastClaimed = new Map<string, number>();
+        steps.forEach(({ a, b, broken, answer }, at) => {
+          const event = (uid: string, span: [number, number] | null) =>
+            span ? [stay(uid, `2027-06-${span[0]}`, `2027-06-${span[0] + span[1] + 1}`)] : [];
+          const text = calendar(
+            ...event("a", a),
+            ...event("b", b),
+            B,
+            ...(broken ? [unreadable] : []),
+          );
+          const reading = readFeed(text, NEW_YORK);
+          const claims = reading.status === "rejected" ? [] : reading.claims;
+          for (const night of claims.flatMap((claim) => claim.ranges).flatMap(nightsOf)) {
+            lastClaimed.set(night, at);
+          }
+          const given = answer === null ? undefined : shown.at(-1 - answer);
+          const before = asNights(s);
+          const plan = s.sync(text, {
+            today: `2027-06-0${at + 1}`,
+            approve: approveReleases(given ? [given.id] : []),
+          });
+          for (const night of before.difference(asNights(s))) {
+            expect(lastClaimed.get(night)).toBeLessThanOrEqual(given?.at ?? -1);
+          }
+          for (const { id } of plan.awaitingApproval) shown.push({ id, at });
+        });
+      }),
+      { numRuns: 3_000 },
     );
   });
 });
