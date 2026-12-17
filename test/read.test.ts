@@ -130,6 +130,35 @@ describe("files that cannot be trusted are rejected whole", () => {
 });
 
 describe("what is not understood is reported, and makes the reading incomplete", () => {
+  const good = stay("good", "2027-08-01", "2027-08-03");
+
+  it("says where a problem is, as far as the dates could be read", () => {
+    const where = (...lines: string[]) => {
+      const [first] = read(calendar(event("UID:a", ...lines), good)).issues;
+      return [first?.starts, first?.ends];
+    };
+    const start = "DTSTART;VALUE=DATE:20270610";
+    expect(where(start, "DTEND;VALUE=DATE:20270612", "RRULE:FREQ=WEEKLY")).toEqual([
+      "2027-06-10",
+      "2027-06-12",
+    ]);
+    expect(where(start, "DTEND;VALUE=DATE:20270609")).toEqual(["2027-06-10", "2027-06-09"]);
+    expect(where(start, "DTEND;VALUE=DATE:20270631")).toEqual(["2027-06-10", undefined]);
+    expect(where("DTSTART;VALUE=DATE:20270231")).toEqual([undefined, undefined]);
+  });
+
+  it("is rejected when not one event could be used, because it then says nothing", () => {
+    const bad = event("UID:a", "DTSTART;VALUE=DATE:20270231");
+    const reading = readFeed(calendar(bad, bad), NEW_YORK);
+    expect(reading.status).toBe("rejected");
+    expect(codes(reading)).toEqual(["invalid-start", "invalid-start", "nothing-understood"]);
+    // One usable event is enough, also if all it says is that nights are free.
+    const cancelled = stay("b", "2027-08-01", "2027-08-03", "STATUS:CANCELLED");
+    expect(read(calendar(bad, cancelled)).status).toBe("incomplete");
+    // A calendar with nothing in it is understood: it says nothing is taken.
+    expect(read(calendar()).status).toBe("complete");
+  });
+
   const date = "DTSTART;VALUE=DATE:20270610";
   it.each([
     ["no start", ["UID:a"], "missing-start"],
@@ -187,12 +216,17 @@ describe("what is not understood is reported, and makes the reading incomplete",
         "RECURRENCE-ID;VALUE=DATE:20270610",
         "STATUS:CANCELLED",
       ),
+      stay("b", "2027-08-01", "2027-08-03"),
     );
-    expect(read(text)).toMatchObject({ status: "incomplete", claims: [], withdrawals: [] });
+    expect(read(text)).toMatchObject({
+      status: "incomplete",
+      claims: [{ key: "uid:b" }],
+      withdrawals: [],
+    });
   });
 
   it.each(["VFREEBUSY", "VAVAILABILITY", "X-BLOCKED"])("a %s section", (name) => {
-    const reading = read(calendar(`BEGIN:${name}`, "UID:a", `END:${name}`));
+    const reading = read(calendar(`BEGIN:${name}`, "UID:a", `END:${name}`, good));
     expect(reading.status).toBe("incomplete");
     expect(codes(reading)).toEqual(["unsupported-component"]);
   });
@@ -255,6 +289,7 @@ describe("events with times", () => {
       "TZID:Beach Time",
       "END:VTIMEZONE",
       event("UID:a", "DTSTART;TZID=Beach Time:20270610T160000"),
+      stay("b", "2027-08-01", "2027-08-03"),
     );
     expect(codes(read(text))).toEqual(["unknown-time-zone"]);
   });

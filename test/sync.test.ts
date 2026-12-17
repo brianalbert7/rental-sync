@@ -35,10 +35,10 @@ describe("syncSource", () => {
   it("saves, then has nothing to do", async () => {
     const { store, sync } = setup();
     expect((await sync(fixture("all-day-feed.ics"))).status).toBe("saved");
-    const saved = await store.load("source-1");
-    expect(saved.blocks).toHaveLength(2);
+    const { blocks } = await store.load("source-1");
+    expect(blocks).toHaveLength(2);
     expect((await sync(fixture("all-day-feed.ics"))).status).toBe("unchanged");
-    expect(await store.load("source-1")).toEqual(saved);
+    expect((await store.load("source-1")).blocks).toEqual(blocks);
   });
 
   it("changes nothing when the calendar cannot be obtained, and does not repeat the error", async () => {
@@ -103,13 +103,30 @@ describe("syncSource", () => {
     expect((await store.load("source-1")).blocks.map((block) => block.key)).toEqual(["uid:b"]);
   });
 
+  it("does not call itself up to date when a newer sync saved meanwhile", async () => {
+    const { store, sync } = setup();
+    await sync(calendar(A));
+    const outcome = await sync("", {
+      input: {
+        read: async () => {
+          await sync(calendar(A, B));
+          return calendar(A);
+        },
+      },
+    });
+    expect(outcome).toEqual({ status: "superseded" });
+    expect((await store.load("source-1")).blocks).toHaveLength(2);
+  });
+
   it("shows a preview without saving it", async () => {
     const { store, sync } = setup();
     const outcome = await sync(calendar(A), { preview: true });
     expect(outcome).toMatchObject({ status: "preview", plan: { changes: [{ kind: "add" }] } });
     expect((await store.load("source-1")).blocks).toEqual([]);
     await sync(calendar(A));
+    const saved = await store.load("source-1");
     expect((await sync(calendar(A), { preview: true })).status).toBe("unchanged");
+    expect(await store.load("source-1")).toEqual(saved);
   });
 
   it("asks what was sent only after reading the feed", async () => {

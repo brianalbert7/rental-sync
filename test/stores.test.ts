@@ -13,6 +13,7 @@ import {
   nextState,
   planSync,
   readFeed,
+  type SourceState,
   type SyncPlan,
   toCalendarDate,
 } from "../src/index.js";
@@ -156,10 +157,24 @@ describe.each<[string, () => HistoryStore]>([
       lastAttemptAt: second.finishedAt,
       lastReadAt: first.finishedAt,
       lastCompleteAt: first.finishedAt,
+      incompleteSince: second.finishedAt,
       consecutiveFailures: 1,
       nextAttemptAt: second.nextAttemptAt,
     });
   });
+});
+
+it("one stretch of trouble has one beginning, whatever goes wrong in it", () => {
+  const results = ["complete", "rejected", "incomplete", "superseded", "unavailable", "complete"];
+  let state: SourceState | null = null;
+  const since: (string | null)[] = [];
+  results.forEach((result, hour) => {
+    const at = `2027-06-01T1${hour}:00:00.000Z`;
+    state = nextState(state, attempt(at, { result: result as Attempt["result"] }));
+    since.push(state.incompleteSince);
+  });
+  const began = "2027-06-01T11:00:00.000Z";
+  expect(since).toEqual([null, began, began, began, began, null]);
 });
 
 it("losing to another sync neither counts as a failure nor clears one", () => {

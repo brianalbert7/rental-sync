@@ -77,7 +77,7 @@ async function syncAndRecord(
   const now = options.now ?? (() => new Date());
   const startedAt = now();
   const outcome = await syncSource({ ...source, now });
-  const delay = delayAfter(outcome, state?.consecutiveFailures ?? 0, everyMs, options.random);
+  const delay = delayAfter(outcome, state, everyMs, options.random);
   const attempt = attemptOf(sourceId, outcome, startedAt, now(), delay);
   // After the blocks are saved. If this fails, the source looks older than it
   // is and is read again: wrong in the safe direction.

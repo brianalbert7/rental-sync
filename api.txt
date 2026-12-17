@@ -141,6 +141,8 @@ export interface FeedIssue {
     readonly message: string;
     readonly event?: number;
     readonly uid?: string;
+    readonly starts?: CalendarDate;
+    readonly ends?: CalendarDate;
 }
 
 export interface FetchFailure {
@@ -225,6 +227,7 @@ export interface SourceState {
     readonly lastAttemptAt: string;
     readonly lastReadAt: string | null;
     readonly lastCompleteAt: string | null;
+    readonly incompleteSince: string | null;
     readonly consecutiveFailures: number;
     readonly nextAttemptAt: string;
 }

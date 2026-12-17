@@ -5,7 +5,7 @@ import { applyPlan, type ExternalBlock, type SyncPlan } from "./plan.js";
 
 export interface StoredBlocks {
   readonly blocks: readonly ExternalBlock[];
-  /** Changes whenever the source's blocks change. Opaque to Rental Sync. */
+  /** Changes with every `commit`, also one without changes. Opaque to Rental Sync. */
   readonly revision: string;
 }
 
@@ -14,7 +14,8 @@ export interface BlockStore {
   load(sourceId: string): Promise<StoredBlocks>;
   /**
    * Apply every change of the plan, or none, and only if the source is still at
-   * `revision`. Return false, having changed nothing, if it is not. Must never
+   * `revision`. Return false, having changed nothing, if it is not. Called with
+   * no changes too, to find out whether another sync came first. Must never
    * touch another source's blocks or the host's own reservations.
    */
   commit(plan: SyncPlan, revision: string): Promise<boolean>;

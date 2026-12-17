@@ -14,7 +14,10 @@ import { calendar, event, stay } from "./helpers.js";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const GOOD = calendar(stay("a", "2027-06-10", "2027-06-15"));
-const PARTLY = calendar(event("UID:x", "DTSTART;VALUE=DATE:20270231"));
+const PARTLY = calendar(
+  event("UID:x", "DTSTART;VALUE=DATE:20270231"),
+  stay("a", "2027-06-10", "2027-06-15"),
+);
 const down = new CalendarUnavailable({ code: "http-status", retryable: true, httpStatus: 503 });
 
 /** Sources whose answers can be changed, and a clock that moves only when told. */
@@ -92,6 +95,20 @@ describe("syncDue", () => {
     });
   });
 
+  it("reads a feed once more when it has just become partly unreadable", async () => {
+    const s = setup();
+    const one = s.source("one");
+    const waits: number[] = [];
+    for (const answer of [GOOD, PARTLY, PARTLY, PARTLY, GOOD, down, PARTLY, PARTLY]) {
+      s.answers.one = answer;
+      await s.run(one);
+      const state = await s.history.state("one");
+      waits.push((Date.parse(state?.nextAttemptAt ?? "") - s.now().getTime()) / MINUTE);
+      s.wait(HOUR);
+    }
+    expect(waits).toEqual([60, 1, 60, 60, 60, 1, 1, 60]);
+  });
+
   it("does not let one source stop the others", async () => {
     const s = setup();
     const broken = {
@@ -138,6 +155,7 @@ describe("syncDue", () => {
     s.answers.one = calendar(
       event("UID:guest-pat@example", "SUMMARY:Pat", "DTSTART;VALUE=DATE:20270231"),
       event("UID:guest-pat2@example", "SUMMARY:Pat", "DTSTART;VALUE=DATE:20270232"),
+      stay("guest-pat3@example", "2027-06-10", "2027-06-15"),
     );
     await s.run(s.source("one"));
     const [attempt] = await s.history.recent("one", 1);
@@ -156,23 +174,29 @@ describe("delayAfter", () => {
     },
   });
 
+  const failed = (consecutiveFailures: number) => ({
+    consecutiveFailures,
+    lastReadAt: null,
+    lastCompleteAt: null,
+  });
+
   it("waits at least as long as the server asks, even past the normal interval", () => {
-    expect(delayAfter(unavailable(true, 5 * MINUTE), 0, HOUR, () => 1)).toBe(5 * MINUTE);
-    expect(delayAfter(unavailable(true, 3 * HOUR), 0, HOUR)).toBe(3 * HOUR);
+    expect(delayAfter(unavailable(true, 5 * MINUTE), failed(0), HOUR, () => 1)).toBe(5 * MINUTE);
+    expect(delayAfter(unavailable(true, 3 * HOUR), failed(0), HOUR)).toBe(3 * HOUR);
   });
 
   it("does not hurry when a person has to fix the link", () => {
-    expect(delayAfter(unavailable(false), 0, HOUR)).toBe(HOUR);
+    expect(delayAfter(unavailable(false), failed(0), HOUR)).toBe(HOUR);
   });
 
   it("spreads retries over half of the wait", () => {
-    expect(delayAfter(unavailable(true), 2, HOUR, () => 0)).toBe(2 * MINUTE);
-    expect(delayAfter(unavailable(true), 2, HOUR, () => 1)).toBe(4 * MINUTE);
+    expect(delayAfter(unavailable(true), failed(2), HOUR, () => 0)).toBe(2 * MINUTE);
+    expect(delayAfter(unavailable(true), failed(2), HOUR, () => 1)).toBe(4 * MINUTE);
   });
 
   it("retries a rejected file soon, and a lost race at once", () => {
-    expect(delayAfter({ status: "rejected", issues: [] }, 0, HOUR, () => 1)).toBe(MINUTE);
-    expect(delayAfter({ status: "superseded" }, 5, HOUR)).toBe(0);
+    expect(delayAfter({ status: "rejected", issues: [] }, null, HOUR, () => 1)).toBe(MINUTE);
+    expect(delayAfter({ status: "superseded" }, failed(5), HOUR)).toBe(0);
   });
 });
 
@@ -197,12 +221,33 @@ describe("freshness", () => {
     await s.run(one);
     expect(await check()).toBe("incomplete");
 
-    s.answers.one = down;
-    s.wait(6 * HOUR);
+    // Six hours count from the last complete read, not from the partial one.
+    s.wait(5 * HOUR);
     await s.run(one);
     expect(await check()).toBe("incomplete");
     s.wait(1);
     expect(await check()).toBe("stale");
+
+    s.answers.one = GOOD;
+    s.wait(HOUR);
+    await s.run(one);
+    expect(await check()).toBe("current");
+  });
+
+  it("goes stale even if the feed was never once complete", async () => {
+    const s = setup();
+    const one = s.source("one");
+    s.answers.one = PARTLY;
+    const since = s.now().toISOString();
+    for (let hour = 0; hour < 6; hour++) {
+      await s.run(one);
+      expect(freshness(await s.history.state("one"), s.now(), 6 * HOUR)).toBe("incomplete");
+      s.wait(HOUR);
+    }
+    s.wait(1);
+    await s.run(one);
+    expect(freshness(await s.history.state("one"), s.now(), 6 * HOUR)).toBe("stale");
+    expect((await s.history.state("one"))?.incompleteSince).toBe(since);
   });
 });
 

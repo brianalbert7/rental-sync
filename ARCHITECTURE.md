@@ -44,8 +44,8 @@ An event that disappears is weak evidence: the feed may be broken, the link may 
 
 "Did it parse?" is not a yes-or-no question.
 
-- **Rejected:** the file cannot be trusted. Use nothing. This includes an event inside another, or two that have run together: where one event ends is no longer certain, so none of them is.
-- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released.
+- **Rejected:** the file cannot be trusted, or not one event in it could be used. Use nothing. This includes an event inside another, or two that have run together: where one event ends is no longer certain, so none of them is.
+- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released. An event whose nights the source already holds is not stored a second time: a site that gives its events new IDs at every read would otherwise add them all again, every hour, for as long as the feed stays incomplete.
 - **Complete:** absence means something, though still not proof.
 
 A permanently odd feed, such as one with a repeating event, is therefore always incomplete and never releases anything. That is deliberate. The issues say what to fix.
@@ -91,6 +91,8 @@ Trying it on damaged files first showed three things to guard against: it accept
 
 `commit(plan, revision)` must do nothing if the stored blocks have changed since `load`. This is *optimistic concurrency*: no lock is held while a slow site answers. The store is loaded *before* the calendar is read, so an old download that arrives late cannot overwrite a newer one.
 
+`commit` is called even when the plan has no changes, and moves the revision every time. Otherwise a late sync could report "nothing changed", and record a complete read, about blocks that a newer sync has since replaced.
+
 ### 9. Addresses are checked while connecting
 
 A server that downloads any link it is given can be sent to places only it can reach, such as a cloud's credential service at `169.254.169.254`. This is *server-side request forgery* (SSRF).
@@ -106,7 +108,7 @@ The obvious defence, looking up the name, checking the address, then calling `fe
 
 ### 10. Retries are stored, not slept
 
-After a failure, the next attempt time is saved and the process moves on. Waits double from one minute up to the normal interval, with a random part so that sources that failed together do not return together. `Retry-After` is respected. A wrong link (404, 401) waits the full interval, since only a person can fix it.
+After a failure, the next attempt time is saved and the process moves on. Waits double from one minute up to the normal interval, with a random part so that sources that failed together do not return together. `Retry-After` is respected. A wrong link (404, 401) waits the full interval, since only a person can fix it. A feed that has just become partly unreadable is read once more after a minute, in case that passes too, and then at the normal interval.
 
 The alternative, waiting inside the process, loses the retry if the process stops and costs money on serverless hosts.
 
@@ -118,7 +120,7 @@ They are two writes. If the process stops between them, the source looks older t
 
 ### 12. Freshness has four answers
 
-`never-read`, `stale`, `incomplete` and `current`. "We don't know" must not look like "nothing is booked". One thing cannot be seen from here: a site that keeps serving an old copy of its own calendar.
+`never-read`, `stale`, `incomplete` and `current`. The time counts from the last *complete* read, so a feed that is always partly unreadable ends up `stale` rather than looking tolerable for ever. "We don't know" must not look like "nothing is booked". One thing cannot be seen from here: a site that keeps serving an old copy of its own calendar.
 
 ### 13. Errors carry facts, not causes
 

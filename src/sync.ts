@@ -78,8 +78,10 @@ export async function syncSource(request: SyncRequest): Promise<SyncOutcome> {
     ...(echoes ? { echoes } : {}),
   });
 
-  if (plan.changes.length === 0) return { status: "unchanged", reading, plan };
-  if (request.preview) return { status: "preview", reading, plan };
+  const unchanged = plan.changes.length === 0;
+  if (request.preview) return { status: unchanged ? "unchanged" : "preview", reading, plan };
+  // Also with nothing to save: if another sync saved since, "unchanged" would
+  // be about blocks that are no longer there.
   if (!(await request.store.commit(plan, revision))) return { status: "superseded" };
-  return { status: "saved", reading, plan };
+  return { status: unchanged ? "unchanged" : "saved", reading, plan };
 }

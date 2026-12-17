@@ -209,6 +209,27 @@ describe("feeds that failed or were only partly understood", () => {
     expect(s.nights()).toEqual(["2027-06-10/2027-06-15", "2027-07-01/2027-07-05"]);
   });
 
+  it("incomplete: does not pile up events that get new IDs at every read", () => {
+    const s = source();
+    for (let i = 0; i < 50; i++) {
+      s.sync(
+        calendar(
+          unreadable,
+          stay(`a${i}`, "2027-06-10", "2027-06-15"),
+          stay(`b${i}`, "2027-07-01", "2027-07-05"),
+        ),
+      );
+    }
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:a0", "uid:b0"]);
+    // One more night than before is new, so the event is kept with all its nights.
+    s.sync(calendar(unreadable, stay("c", "2027-06-12", "2027-06-16")));
+    expect(s.nights()).toEqual(["2027-06-10/2027-06-16", "2027-07-01/2027-07-05"]);
+    // A complete read puts the current IDs in place and opens nothing.
+    const plan = s.sync(calendar(stay("z", "2027-06-10", "2027-06-16"), B));
+    expect(plan.awaitingApproval).toEqual([]);
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:b", "uid:z"]);
+  });
+
   it("incomplete: leaves a waiting release as it was", () => {
     const s = source();
     s.sync(calendar(A, B));

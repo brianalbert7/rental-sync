@@ -149,12 +149,22 @@ export function planSync(input: PlanInput): SyncPlan {
   const upcoming = [...stored.values()].filter((b) => rangesFrom(b.ranges, today).length > 0);
   const wholeFeedVanished = upcoming.length > 0 && !upcoming.some((b) => claims.has(b.key));
 
+  // Every night the source holds, kept up to date while events are added below.
+  let heldNights = mergeRanges([...stored.values()].flatMap((block) => block.ranges));
+
   const changes: BlockChange[] = [];
   const awaitingApproval: ReleaseProposal[] = [];
 
   for (const key of [...new Set([...stored.keys(), ...claims.keys()])].sort(compareText)) {
     const before = stored.get(key) ?? null;
     const claim = claims.get(key) ?? [];
+    // Absence from such a feed proves nothing, so old events stay. If the site
+    // gives its events new IDs at every read, each read would add them all
+    // again. Their nights are blocked already; the next complete read sorts it out.
+    if (!complete && before === null) {
+      if (subtractRanges(claim, heldNights).length === 0) continue;
+      heldNights = mergeRanges([...heldNights, ...claim]);
+    }
     const held = before?.ranges ?? [];
     let ranges = mergeRanges([...held, ...claim]);
     const unclaimed = rangesFrom(subtractRanges(held, claim), today);

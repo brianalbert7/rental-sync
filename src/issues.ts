@@ -1,3 +1,5 @@
+import type { CalendarDate } from "./dates.js";
+
 /**
  * What can be wrong with a feed, and how much it matters.
  *
@@ -14,6 +16,7 @@ const SEVERITY = {
   "unsupported-version": "fatal",
   "unsupported-calendar-system": "fatal",
   "unsupported-method": "fatal",
+  "nothing-understood": "fatal",
 
   "unsupported-component": "incomplete",
   "unsupported-recurrence": "incomplete",
@@ -52,6 +55,12 @@ export interface FeedIssue {
   /** Position of the event in the file, counting from 1. */
   readonly event?: number;
   readonly uid?: string;
+  /**
+   * The event's own dates on the property's calendar, as far as they could be
+   * read. For a repeating event, those of this entry only.
+   */
+  readonly starts?: CalendarDate;
+  readonly ends?: CalendarDate;
 }
 
 export function issue(

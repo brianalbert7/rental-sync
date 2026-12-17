@@ -79,6 +79,7 @@ export function readFeed(text: string, options: ReadOptions): FeedReading {
   const claims = new Map<string, DateRange[]>();
   const withdrawals = new Map<string, Withdrawal["reason"]>();
   let position = 0;
+  let understood = 0;
 
   for (const calendar of parsed.calendars) {
     for (const component of calendar.components) {
@@ -90,6 +91,7 @@ export function readFeed(text: string, options: ReadOptions): FeedReading {
       position += 1;
       const event = readEvent(component, calendar, options, position);
       issues.push(...event.issues);
+      if (event.understood) understood += 1;
       if (event.withdrawn) withdrawals.set(event.key, event.withdrawn);
       if (!event.range) continue;
 
@@ -110,8 +112,14 @@ export function readFeed(text: string, options: ReadOptions): FeedReading {
     }
   }
 
+  const complete = !issues.some((found) => found.severity === "incomplete");
+  if (!complete && understood === 0) {
+    issues.push(issue("nothing-understood", "Not one event in the file could be used."));
+    return { status: "rejected", issues };
+  }
+
   return {
-    status: issues.some((found) => found.severity === "incomplete") ? "incomplete" : "complete",
+    status: complete ? "complete" : "incomplete",
     claims: [...claims]
       .map(([key, ranges]) => ({ key, ranges }))
       .sort((a, b) => compareText(a.key, b.key)),
@@ -167,6 +175,8 @@ interface EventResult {
   readonly range: DateRange | null;
   readonly withdrawn: Withdrawal["reason"] | null;
   readonly issues: readonly FeedIssue[];
+  /** False if the event told us nothing we can act on. */
+  readonly understood: boolean;
 }
 
 // The others that matter are checked in parse.ts: repeated, they spoil the whole file.
@@ -178,18 +188,31 @@ function readEvent(
   options: ReadOptions,
   position: number,
 ): EventResult {
-  const issues: FeedIssue[] = [];
+  const found: Omit<FeedIssue, "event" | "uid" | "starts" | "ends">[] = [];
   const get = (name: string) => event.properties.find((property) => property.name === name);
   const uid = textOf(get("uid"))?.trim() || null;
-  const note = (code: IssueCode, message: string) =>
-    issues.push(issue(code, message, { event: position, uid }));
+  const note = (code: IssueCode, message: string) => found.push(issue(code, message));
+  const dates: EventDates = {};
+  const result = (
+    key: string,
+    range: DateRange | null,
+    withdrawn: Withdrawal["reason"] | null,
+    understood: boolean,
+  ): EventResult => ({
+    key,
+    uid,
+    range,
+    withdrawn,
+    understood,
+    issues: found.map((one) => ({ ...one, event: position, ...(uid ? { uid } : {}), ...dates })),
+  });
 
   const repeated = AT_MOST_ONCE.find(
     (name) => event.properties.filter((property) => property.name === name).length > 1,
   );
   if (repeated) {
     note("repeated-property", `The event has more than one ${repeated.toUpperCase()}.`);
-    return { key: uid ? `uid:${uid}` : "", uid, range: null, withdrawn: null, issues };
+    return result("", null, null, false);
   }
 
   const recurs = ["rrule", "rdate", "exdate", "exrule", "recurrence-id"].some(get);
@@ -200,10 +223,16 @@ function readEvent(
     );
   }
 
-  const range = readRange(get("dtstart"), get("dtend"), get("duration"), calendar, options, note);
-  if (!range) {
-    return { key: uid ? `uid:${uid}` : "", uid, range: null, withdrawn: null, issues };
-  }
+  const range = readRange(
+    get("dtstart"),
+    get("dtend"),
+    get("duration"),
+    calendar,
+    options,
+    note,
+    dates,
+  );
+  if (!range) return result("", null, null, false);
 
   if (!uid) {
     note("missing-uid", "The event has no UID, so it is recognised by its dates.");
@@ -220,13 +249,13 @@ function readEvent(
     rangesKey([own.range]) === rangesKey([range])
   ) {
     note("own-event-skipped", "The event is a copy of one from your own calendar.");
-    return { key, uid, range: null, withdrawn: null, issues };
+    return result(key, null, null, true);
   }
 
   const status = textOf(get("status"))?.trim().toUpperCase();
   if (status === "CANCELLED") {
     // One cancelled date of a series says nothing about the rest of it.
-    return { key, uid, range: null, withdrawn: recurs ? null : "cancelled", issues };
+    return result(key, null, recurs ? null : "cancelled", !recurs);
   }
   if (status !== undefined && status !== "CONFIRMED" && status !== "TENTATIVE") {
     note("unknown-status", "The event has an unknown STATUS. Its nights are kept.");
@@ -234,11 +263,11 @@ function readEvent(
   if (textOf(get("transp"))?.trim().toUpperCase() === "TRANSPARENT") {
     if (options.freeEvents === "ignore") {
       note("free-event-ignored", "The event is marked free, so its nights are not blocked.");
-      return { key, uid, range: null, withdrawn: recurs ? null : "marked-free", issues };
+      return result(key, null, recurs ? null : "marked-free", !recurs);
     }
     note("free-event-blocked", "The event is marked free, but its nights are blocked to be safe.");
   }
-  return { key, uid, range, withdrawn: null, issues };
+  return result(key, range, null, true);
 }
 
 /** A property's date or time, placed on the property's own calendar. */
@@ -251,6 +280,9 @@ interface Moment {
   readonly toInstant: (time: WallTime) => number;
 }
 
+/** Filled in while an event is read, so that a problem can say where it is. */
+type EventDates = { -readonly [K in "starts" | "ends"]?: CalendarDate };
+
 type Note = (code: IssueCode, message: string) => void;
 
 function readRange(
@@ -260,6 +292,7 @@ function readRange(
   calendar: RawCalendar,
   options: ReadOptions,
   note: Note,
+  dates: EventDates,
 ): DateRange | null {
   if (!dtstart) {
     note("missing-start", "The event has no start date.");
@@ -270,6 +303,7 @@ function readRange(
     note(start, describe(start, "start"));
     return null;
   }
+  dates.starts = start.day;
   if (dtend && duration) {
     note("end-and-duration", "The event has both an end and a duration, which is not allowed.");
     return null;
@@ -303,6 +337,8 @@ function readRange(
   } else {
     end = start;
   }
+
+  dates.ends = end.day;
 
   const backwards =
     start.instant !== null && end.instant !== null

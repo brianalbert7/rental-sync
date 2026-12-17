@@ -26,6 +26,11 @@ export interface SourceState {
   readonly lastReadAt: string | null;
   /** When it was last understood completely. Null if never. */
   readonly lastCompleteAt: string | null;
+  /**
+   * When the current stretch without a complete read began: the first attempt
+   * since the last complete one that was not complete. Null if there is none.
+   */
+  readonly incompleteSince: string | null;
   /** Attempts in a row that could not use the feed. */
   readonly consecutiveFailures: number;
   readonly nextAttemptAt: string;
@@ -48,6 +53,10 @@ export function nextState(before: SourceState | null, attempt: Attempt): SourceS
     lastAttemptAt: at,
     lastReadAt: used ? at : (before?.lastReadAt ?? null),
     lastCompleteAt: attempt.result === "complete" ? at : (before?.lastCompleteAt ?? null),
+    incompleteSince:
+      attempt.result === "complete"
+        ? null
+        : (before?.incompleteSince ?? (attempt.result === "superseded" ? null : at)),
     // Losing to another sync says nothing about the feed.
     consecutiveFailures: used ? 0 : attempt.result === "superseded" ? failures : failures + 1,
     nextAttemptAt: attempt.nextAttemptAt,
@@ -56,8 +65,8 @@ export function nextState(before: SourceState | null, attempt: Attempt): SourceS
 
 /**
  * - `never-read`: nothing is known yet. Do not show the property as free.
- * - `stale`: not read for longer than allowed. Bookings may be missing.
- * - `incomplete`: read recently, but some of it was not understood.
+ * - `stale`: not read completely for longer than allowed. Bookings may be missing.
+ * - `incomplete`: the last read was recent, but some of it was not understood.
  * - `current`: read recently and understood.
  */
 export type Freshness = "never-read" | "stale" | "incomplete" | "current";
@@ -68,7 +77,10 @@ export type Freshness = "never-read" | "stale" | "incomplete" | "current";
  */
 export function freshness(state: SourceState | null, now: Date, staleAfterMs: number): Freshness {
   if (!state?.lastReadAt) return "never-read";
-  if (now.getTime() - Date.parse(state.lastReadAt) > staleAfterMs) return "stale";
+  // Counted from the last complete read, or a feed that is always partly
+  // unreadable would never look worse than "incomplete".
+  const good = state.lastCompleteAt ?? state.incompleteSince ?? state.lastReadAt;
+  if (now.getTime() - Date.parse(good) > staleAfterMs) return "stale";
   return state.lastReadAt === state.lastCompleteAt ? "current" : "incomplete";
 }
 
@@ -83,14 +95,18 @@ const FIRST_RETRY_MS = 60_000;
  *
  * After a failure that may pass: a minute, then about twice as long each time,
  * up to the normal interval. The random part keeps sources that failed together
- * from all coming back together. After any other result: the normal interval.
+ * from all coming back together.
+ *
+ * A feed that has just become partly unreadable is read once more after a
+ * minute, since that may pass too. After any other result: the normal interval.
  */
 export function delayAfter(
   outcome: SyncOutcome,
-  failuresBefore: number,
+  before: Pick<SourceState, "consecutiveFailures" | "lastReadAt" | "lastCompleteAt"> | null,
   everyMs: number,
   random: () => number = Math.random,
 ): number {
+  const failuresBefore = before?.consecutiveFailures ?? 0;
   switch (outcome.status) {
     case "superseded":
       return 0;
@@ -102,8 +118,12 @@ export function delayAfter(
       const wait = retryable ? backoff(failuresBefore, everyMs, random) : everyMs;
       return Math.max(wait, retryAfterMs);
     }
-    default:
-      return everyMs;
+    default: {
+      const wasComplete = (before?.lastReadAt ?? null) === (before?.lastCompleteAt ?? null);
+      return outcome.reading.status === "incomplete" && wasComplete
+        ? backoff(0, everyMs, random)
+        : everyMs;
+    }
   }
 }
 
