@@ -6,7 +6,7 @@ Run everything with `npm run verify`. Last run 16 December 2026 on macOS with No
 |---|---|
 | Lint and formatting (Biome) | Pass |
 | Types (TypeScript 7, strict) | Pass |
-| Tests (Vitest) | 306 pass |
+| Tests (Vitest) | 318 pass |
 | Coverage | 98% statements, 94% branches |
 | Packed package installed in an empty project: `import`, `require`, types | Pass |
 | Examples in the README compile against the installed package | Pass |
