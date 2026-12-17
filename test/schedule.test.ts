@@ -234,6 +234,27 @@ describe("freshness", () => {
     expect(await check()).toBe("current");
   });
 
+  it.each([
+    ["cannot be downloaded", down],
+    ["is an error page", "<html>"],
+    ["has no event that can be used", calendar(event("UID:x", "DTSTART;VALUE=DATE:20270231"))],
+    ["is partly unreadable", PARTLY],
+  ])("is not current when the latest feed %s", async (_name, answer) => {
+    const s = setup();
+    const one = s.source("one");
+    const check = async () => freshness(await s.history.state("one"), s.now(), 6 * HOUR);
+    for (const [next, expected] of [
+      [GOOD, "current"],
+      [answer, "incomplete"],
+      [GOOD, "current"],
+    ] as const) {
+      s.answers.one = next;
+      await s.run(one);
+      expect(await check()).toBe(expected);
+      s.wait(HOUR);
+    }
+  });
+
   it("goes stale even if the feed was never once complete", async () => {
     const s = setup();
     const one = s.source("one");

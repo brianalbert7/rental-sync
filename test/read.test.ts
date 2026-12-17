@@ -145,6 +145,16 @@ describe("what is not understood is reported, and makes the reading incomplete",
     expect(where(start, "DTEND;VALUE=DATE:20270609")).toEqual(["2027-06-10", "2027-06-09"]);
     expect(where(start, "DTEND;VALUE=DATE:20270631")).toEqual(["2027-06-10", undefined]);
     expect(where("DTSTART;VALUE=DATE:20270231")).toEqual([undefined, undefined]);
+    expect(
+      where(start, "DTEND;VALUE=DATE:20270612", "STATUS:CONFIRMED", "STATUS:CANCELLED"),
+    ).toEqual(["2027-06-10", "2027-06-12"]);
+    const twice = calendar(
+      stay("a", "2027-06-10", "2027-06-12"),
+      stay("a", "2027-06-20", "2027-06-22"),
+    );
+    expect(read(twice).issues).toMatchObject([
+      { code: "duplicate-uid", starts: "2027-06-20", ends: "2027-06-22" },
+    ]);
   });
 
   it("is rejected when not one event could be used, because it then says nothing", () => {

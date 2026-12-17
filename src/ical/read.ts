@@ -104,6 +104,8 @@ export function readFeed(text: string, options: ReadOptions): FeedReading {
             {
               event: position,
               uid: event.uid,
+              starts: event.range.start,
+              ends: event.range.end,
             },
           ),
         );
@@ -212,7 +214,6 @@ function readEvent(
   );
   if (repeated) {
     note("repeated-property", `The event has more than one ${repeated.toUpperCase()}.`);
-    return result("", null, null, false);
   }
 
   const recurs = ["rrule", "rdate", "exdate", "exrule", "recurrence-id"].some(get);
@@ -232,7 +233,7 @@ function readEvent(
     note,
     dates,
   );
-  if (!range) return result("", null, null, false);
+  if (!range || repeated) return result("", null, null, false);
 
   if (!uid) {
     note("missing-uid", "The event has no UID, so it is recognised by its dates.");

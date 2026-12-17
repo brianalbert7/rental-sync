@@ -18,7 +18,7 @@ import {
   unavailableRanges,
   writeCalendar,
 } from "../src/index.js";
-import { calendar, NEW_YORK, short, stay } from "./helpers.js";
+import { calendar, event, NEW_YORK, short, stay } from "./helpers.js";
 
 /**
  * What a site does with the events it imports from us when it exports its own
@@ -352,4 +352,37 @@ describe("with random bookings and cancellations", () => {
     );
     // Simulates weeks of syncing a thousand times over, which takes a few seconds.
   }, 60_000);
+});
+
+it("a partly unreadable site's own booking still reaches other sites, where our copy was", () => {
+  const nights = [dateRange("2027-07-01", "2027-07-05")];
+  let blocks: ExternalBlock[] = [];
+  const read = (id: string, hours: number, sent: readonly DateRange[]) => {
+    const plan = planSync({
+      sourceId: "one",
+      stored: blocks,
+      reading: readFeed(
+        calendar(
+          stay(id, "2027-07-01", "2027-07-05"),
+          event("UID:broken", "DTSTART;VALUE=DATE:20270231"),
+        ),
+        NEW_YORK,
+      ),
+      now: new Date(START + hours * HOUR),
+      today: TODAY,
+      echoes: { sent },
+    });
+    blocks = applyPlan(blocks, plan);
+    return outboundRanges(
+      blocks.map((block) => occupancyOf(block, "p")),
+      { propertyId: "p", destination: "two", today: TODAY },
+    );
+  };
+
+  expect(read("copy", 0, nights)).toEqual([]);
+  // Our stay is cancelled. The site still shows the nights, under new IDs.
+  for (let hour = 1; hour <= 6; hour++) expect(read(`new${hour}`, hour, [])).toEqual([]);
+  for (let hour = 7; hour <= 50; hour++) expect(read(`new${hour}`, hour, [])).toEqual(nights);
+  // The copy, the start of its grace period, and the site's own booking.
+  expect(blocks).toHaveLength(3);
 });

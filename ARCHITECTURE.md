@@ -45,7 +45,11 @@ An event that disappears is weak evidence: the feed may be broken, the link may 
 "Did it parse?" is not a yes-or-no question.
 
 - **Rejected:** the file cannot be trusted, or not one event in it could be used. Use nothing. This includes an event inside another, or two that have run together: where one event ends is no longer certain, so none of them is.
-- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released. An event whose nights the source already holds is not stored a second time: a site that gives its events new IDs at every read would otherwise add them all again, every hour, for as long as the feed stays incomplete.
+- **Incomplete:** some of it was not understood. What was understood is blocked, but absence proves nothing, so nothing is released. 
+
+A site that gives its events new IDs at every read would add them all again, every hour, for as long as the feed stays incomplete. So a new event is not stored if events that this read did not show already hold its nights, with the same copy mark and not waiting for a release. All three conditions matter: without the first, two bookings on the same nights would look like one; without the second, a site's own booking could stay hidden from your other sites behind an old copy of yours; without the third, an approval given earlier could open nights that were claimed again since.
+
+*Cost:* on such a site, a second booking for nights that are already held cannot be told from a new ID, and shows up only at the next complete read.
 - **Complete:** absence means something, though still not proof.
 
 A permanently odd feed, such as one with a repeating event, is therefore always incomplete and never releases anything. That is deliberate. The issues say what to fix.
@@ -120,7 +124,7 @@ They are two writes. If the process stops between them, the source looks older t
 
 ### 12. Freshness has four answers
 
-`never-read`, `stale`, `incomplete` and `current`. The time counts from the last *complete* read, so a feed that is always partly unreadable ends up `stale` rather than looking tolerable for ever. "We don't know" must not look like "nothing is booked". One thing cannot be seen from here: a site that keeps serving an old copy of its own calendar.
+`never-read`, `stale`, `incomplete` and `current`. Only a source whose last attempt read everything is `current`. The time counts from the last *complete* read, so a feed that is always partly unreadable ends up `stale` rather than looking tolerable for ever. "We don't know" must not look like "nothing is booked". One thing cannot be seen from here: a site that keeps serving an old copy of its own calendar.
 
 ### 13. Errors carry facts, not causes
 

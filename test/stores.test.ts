@@ -182,6 +182,15 @@ it("losing to another sync does not begin a stretch of trouble", () => {
   expect(lost.incompleteSince).toBeNull();
 });
 
+it("state from before trouble was dated does not start its clock again", () => {
+  const { incompleteSince: _, ...old } = nextState(
+    null,
+    attempt("2027-06-01T10:00:00.000Z", { result: "incomplete" }),
+  );
+  const failed = attempt("2027-06-01T15:00:00.000Z", { result: "unavailable" });
+  expect(nextState(old as SourceState, failed).incompleteSince).toBe(old.lastReadAt);
+});
+
 it("losing to another sync neither counts as a failure nor clears one", () => {
   const failed = nextState(null, attempt("2027-06-01T10:00:00.000Z", { result: "rejected" }));
   const lost = nextState(failed, attempt("2027-06-01T11:00:00.000Z", { result: "superseded" }));

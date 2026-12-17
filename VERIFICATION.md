@@ -1,22 +1,23 @@
 # Verification
 
-Run everything with `npm run verify`. Last run 16 December 2026 on macOS with Node 22.14.
+Run everything with `npm run verify`. Last run 17 December 2026 on macOS with Node 22.14.
 
 | Check | Result |
 |---|---|
 | Lint and formatting (Biome) | Pass |
 | Types (TypeScript 7, strict) | Pass |
-| Tests (Vitest) | 318 pass |
+| Tests (Vitest) | 326 pass |
 | Coverage | 98% statements, 94% branches |
 | Packed package installed in an empty project: `import`, `require`, types | Pass |
 | Examples in the README compile against the installed package | Pass |
 | Main README example, run from an unrelated project on a public Google calendar (by hand) | Pass |
 | Every file version and commit message on `main` searched for secrets, personal data and calendar links, and compared with the author's private application (by hand) | Nothing found |
 | Next.js 16.5.2, React 18, TypeScript 5.9: production build that runs a sync with the SQLite store (by hand) | Pass |
+| Partial feeds: 480,000 random reads compared with storing every event, for blocked and published nights (by hand) | No difference |
 | `npm audit` | 0 vulnerabilities |
 | Tests on Node 24.24 (by hand) | Pass |
 | Release rehearsed in a separate clone, staged to a made-up npm server on this machine (by hand) | Pass |
-| CI on GitHub, Linux with Node 22 and 24 | Pass |
+| CI on GitHub, Linux with Node 22 and 24 | Pass for what is on `main` there; later local commits have not run yet |
 | Release workflow on GitHub | **Not run yet** |
 | Public Google holiday calendar, downloaded twice (by hand) | Pass: 317 events, same IDs both times |
 | Real Airbnb and Vrbo calendars | **Not tested yet** |

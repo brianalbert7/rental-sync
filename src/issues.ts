@@ -66,7 +66,7 @@ export interface FeedIssue {
 export function issue(
   code: IssueCode,
   message: string,
-  where: { event?: number; uid?: string | null } = {},
+  where: Partial<Pick<FeedIssue, "event" | "starts" | "ends">> & { uid?: string | null } = {},
 ): FeedIssue {
   return {
     code,
@@ -74,5 +74,7 @@ export function issue(
     message,
     ...(where.event === undefined ? {} : { event: where.event }),
     ...(where.uid ? { uid: where.uid } : {}),
+    ...(where.starts ? { starts: where.starts } : {}),
+    ...(where.ends ? { ends: where.ends } : {}),
   };
 }

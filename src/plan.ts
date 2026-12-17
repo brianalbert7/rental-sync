@@ -149,8 +149,7 @@ export function planSync(input: PlanInput): SyncPlan {
   const upcoming = [...stored.values()].filter((b) => rangesFrom(b.ranges, today).length > 0);
   const wholeFeedVanished = upcoming.length > 0 && !upcoming.some((b) => claims.has(b.key));
 
-  // Every night the source holds, kept up to date while events are added below.
-  let heldNights = mergeRanges([...stored.values()].flatMap((block) => block.ranges));
+  const alreadyHeld = heldByAbsentEvents([...stored.values()].filter((b) => !claims.has(b.key)));
 
   const changes: BlockChange[] = [];
   const awaitingApproval: ReleaseProposal[] = [];
@@ -158,17 +157,14 @@ export function planSync(input: PlanInput): SyncPlan {
   for (const key of [...new Set([...stored.keys(), ...claims.keys()])].sort(compareText)) {
     const before = stored.get(key) ?? null;
     const claim = claims.get(key) ?? [];
-    // Absence from such a feed proves nothing, so old events stay. If the site
-    // gives its events new IDs at every read, each read would add them all
-    // again. Their nights are blocked already; the next complete read sorts it out.
-    if (!complete && before === null) {
-      if (subtractRanges(claim, heldNights).length === 0) continue;
-      heldNights = mergeRanges([...heldNights, ...claim]);
-    }
     const held = before?.ranges ?? [];
     let ranges = mergeRanges([...held, ...claim]);
     const unclaimed = rangesFrom(subtractRanges(held, claim), today);
     const echo = markEcho(input, key, before, rangesFrom(claim, today));
+    // Absence from such a feed proves nothing, so old events stay. If the site
+    // gives its events new IDs at every read, each read would add them all
+    // again. The next complete read sorts out which event has the nights.
+    if (!complete && before === null && alreadyHeld(claim, echo)) continue;
     let pendingRelease = unclaimed.length > 0 ? (before?.pendingRelease ?? null) : null;
 
     if (complete && unclaimed.length > 0) {
@@ -237,6 +233,33 @@ export function applyPlan(stored: readonly ExternalBlock[], plan: SyncPlan): Ext
     else blocks.delete(change.key);
   }
   return [...blocks.values()].sort((a, b) => compareText(a.key, b.key));
+}
+
+/**
+ * Whether stored events that this read did not show already do everything a new
+ * event would. Blocking its nights is not enough:
+ *
+ * - The echo mark must be the same. A copy is not published to other sites, so it
+ *   cannot stand in for a booking of the site's own. And the mark of a copy
+ *   carries the start of its grace period, which would otherwise be lost.
+ * - Nights waiting for a release may be opened by an approval given before the
+ *   new event was seen, so they do not count.
+ */
+function heldByAbsentEvents(absent: readonly ExternalBlock[]) {
+  const nightsFor = new Map<string, DateRange[]>();
+  return (claim: readonly DateRange[], echo: EchoMark | null): boolean => {
+    const mark = JSON.stringify(echo);
+    let nights = nightsFor.get(mark);
+    if (!nights) {
+      nights = mergeRanges(
+        absent
+          .filter((block) => JSON.stringify(block.echo) === mark)
+          .flatMap((block) => subtractRanges(block.ranges, block.pendingRelease?.ranges ?? [])),
+      );
+      nightsFor.set(mark, nights);
+    }
+    return subtractRanges(claim, nights).length === 0;
+  };
 }
 
 /** Keep the first date of a release that is still the same one, so a host can see how long it has waited. */

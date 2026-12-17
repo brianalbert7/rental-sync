@@ -80,3 +80,11 @@ it("keeps what it knew when a feed is damaged", () => {
     next: good.next,
   });
 });
+
+it("starts again from a file it does not know", () => {
+  const before = { salt: "x", readAt: "2027-06-01T12:00:00Z", events: {} };
+  const feed = calendar(stay("a", "2027-06-10", "2027-06-12"));
+  const result = describeFeed(library, feed, { ...base, now: on("2027-06-02"), before });
+  expect(result.report.events).toBe(1);
+  expect(result.compared).toBeUndefined();
+});

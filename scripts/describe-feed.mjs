@@ -17,7 +17,9 @@ const count = (list) =>
  * `before` is what the last call returned as `next`, or null. `next` holds
  * scrambled event IDs and dates: keep it on this machine.
  */
-export function describeFeed(library, feed, { propertyTimeZone, now, before }) {
+export function describeFeed(library, feed, { propertyTimeZone, now, before: saved }) {
+  // A file from an older version of this script has no claims: start again.
+  const before = Array.isArray(saved?.claims) ? saved : null;
   const { applyPlan, dayAt, planSync, readFeed } = library;
   const salt = before?.salt ?? randomBytes(16).toString("hex");
   const scramble = (value) =>

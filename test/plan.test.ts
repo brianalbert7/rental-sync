@@ -230,11 +230,27 @@ describe("feeds that failed or were only partly understood", () => {
     expect(s.blocks().map((block) => block.key)).toEqual(["uid:b", "uid:z"]);
   });
 
-  it("incomplete: stores nights once when two new events in one feed share them", () => {
+  it("incomplete: keeps two events of one read apart, so that their clash is seen", () => {
     const s = source();
-    const [a, b] = [stay("a", "2027-06-10", "2027-06-15"), stay("b", "2027-06-11", "2027-06-13")];
-    s.sync(calendar(unreadable, a, b));
-    expect(s.blocks().map((block) => block.key)).toEqual(["uid:a"]);
+    const twin = (id: string) => stay(id, "2027-06-10", "2027-06-15");
+    s.sync(calendar(unreadable, twin("a"), twin("b")));
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:a", "uid:b"]);
+    // Both old events are still there, so this is a third one, not a new name.
+    s.sync(calendar(unreadable, twin("a"), twin("b"), twin("c")));
+    expect(s.blocks()).toHaveLength(3);
+  });
+
+  it("incomplete: an approval from before cannot open nights that were claimed again", () => {
+    const s = source();
+    s.sync(calendar(A, B));
+    const [seen] = s.sync(calendar(B)).awaitingApproval;
+    for (let i = 0; i < 20; i++) {
+      s.sync(calendar(unreadable, B, stay(`again${i}`, "2027-06-10", "2027-06-15")));
+    }
+    expect(s.blocks().map((block) => block.key)).toEqual(["uid:a", "uid:again0", "uid:b"]);
+    const plan = s.sync(calendar(B), { approve: approveReleases([seen?.id ?? ""]) });
+    expect(plan.awaitingApproval).toMatchObject([{ key: "uid:again0" }]);
+    expect(s.nights()).toContain("2027-06-10/2027-06-15");
   });
 
   it("incomplete: leaves a waiting release as it was", () => {

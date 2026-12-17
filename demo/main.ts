@@ -511,8 +511,8 @@ async function drawSites(): Promise<void> {
       details.open = open.has(`${site.id}-text`);
       const age = {
         "never-read": "Not read yet.",
-        stale: "Stale: not read for more than 6 hours.",
-        incomplete: "Read, but only partly understood.",
+        stale: "Stale: not read completely for more than 6 hours.",
+        incomplete: "The last check did not read it completely.",
         current: "Up to date.",
       }[freshness(states[i] ?? null, now(), 6 * HOUR)];
       return el(

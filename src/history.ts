@@ -49,6 +49,10 @@ export function nextState(before: SourceState | null, attempt: Attempt): SourceS
   const at = attempt.finishedAt;
   const used = attempt.result === "complete" || attempt.result === "incomplete";
   const failures = before?.consecutiveFailures ?? 0;
+  // State saved before `incompleteSince` existed: the last read is the earliest
+  // trouble still known.
+  const unnoted = before?.lastReadAt !== before?.lastCompleteAt ? before?.lastReadAt : null;
+  const troubleSince = before?.incompleteSince ?? unnoted ?? null;
   return {
     lastAttemptAt: at,
     lastReadAt: used ? at : (before?.lastReadAt ?? null),
@@ -56,7 +60,7 @@ export function nextState(before: SourceState | null, attempt: Attempt): SourceS
     incompleteSince:
       attempt.result === "complete"
         ? null
-        : (before?.incompleteSince ?? (attempt.result === "superseded" ? null : at)),
+        : (troubleSince ?? (attempt.result === "superseded" ? null : at)),
     // Losing to another sync says nothing about the feed.
     consecutiveFailures: used ? 0 : attempt.result === "superseded" ? failures : failures + 1,
     nextAttemptAt: attempt.nextAttemptAt,
@@ -66,8 +70,9 @@ export function nextState(before: SourceState | null, attempt: Attempt): SourceS
 /**
  * - `never-read`: nothing is known yet. Do not show the property as free.
  * - `stale`: not read completely for longer than allowed. Bookings may be missing.
- * - `incomplete`: the last read was recent, but some of it was not understood.
- * - `current`: read recently and understood.
+ * - `incomplete`: read completely not long ago, but not at the last attempt: it
+ *   failed, or some of the feed was not understood.
+ * - `current`: read completely at the last attempt.
  */
 export type Freshness = "never-read" | "stale" | "incomplete" | "current";
 
@@ -81,7 +86,9 @@ export function freshness(state: SourceState | null, now: Date, staleAfterMs: nu
   // unreadable would never look worse than "incomplete".
   const good = state.lastCompleteAt ?? state.incompleteSince ?? state.lastReadAt;
   if (now.getTime() - Date.parse(good) > staleAfterMs) return "stale";
-  return state.lastReadAt === state.lastCompleteAt ? "current" : "incomplete";
+  return !state.incompleteSince && state.lastReadAt === state.lastCompleteAt
+    ? "current"
+    : "incomplete";
 }
 
 export function isDue(state: SourceState | null, now: Date): boolean {
