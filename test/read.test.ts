@@ -157,6 +157,8 @@ describe("what is not understood is reported, and makes the reading incomplete",
     );
     // Nothing of such an event is used, so nothing may say that it is.
     expect(codes(read(calendar(repeated, good)))).toEqual(["repeated-property"]);
+    const sameDay = event("UID:a", start, "DTEND;VALUE=DATE:20270610", "STATUS:X", "STATUS:Y");
+    expect(codes(read(calendar(sameDay, good)))).toEqual(["repeated-property"]);
     const twice = calendar(
       stay("a", "2027-06-10", "2027-06-12"),
       stay("a", "2027-06-20", "2027-06-22"),
