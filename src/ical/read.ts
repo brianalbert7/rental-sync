@@ -169,7 +169,8 @@ interface EventResult {
   readonly issues: readonly FeedIssue[];
 }
 
-const AT_MOST_ONCE = ["uid", "dtstart", "dtend", "duration", "status", "transp", "recurrence-id"];
+// The others that matter are checked in parse.ts: repeated, they spoil the whole file.
+const AT_MOST_ONCE = ["status", "transp", "recurrence-id"];
 
 function readEvent(
   event: RawComponent,

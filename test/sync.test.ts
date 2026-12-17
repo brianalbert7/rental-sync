@@ -77,6 +77,18 @@ describe("syncSource", () => {
     expect((await store.load("source-1")).blocks.map((block) => block.key)).toEqual(["uid:b"]);
   });
 
+  it("does not let an approval outlive the release it was for", async () => {
+    const { store, sync } = setup();
+    const at = (hour: string) => ({ now: () => new Date(`2027-06-01T${hour}:00:00Z`) });
+    await sync(calendar(A, B), at("12"));
+    const reviewed = await sync(calendar(B), at("13"));
+    if (reviewed.status !== "saved") throw new Error(reviewed.status);
+    const approveRelease = approveReleases(reviewed.plan.awaitingApproval.map(({ id }) => id));
+    await sync(calendar(A, B), at("14"));
+    await sync(calendar(B), { ...at("15"), approveRelease });
+    expect((await store.load("source-1")).blocks).toHaveLength(2);
+  });
+
   it("does not let a slow read of an old file win over a newer sync", async () => {
     const { store, sync } = setup();
     const outcome = await sync("", {

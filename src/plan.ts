@@ -60,7 +60,10 @@ export interface ExternalBlock {
  * block only: another source or the owner may still need the same nights.
  */
 export interface ReleaseProposal extends PendingRelease {
-  /** Names the block, the reason and the exact nights. Any change gives a new id. */
+  /**
+   * Names the block, the reason, the exact nights and since when they wait. Any
+   * change gives a new id, so approve only ids from a sync that was saved.
+   */
   readonly id: string;
   readonly sourceId: string;
   readonly key: string;
@@ -179,7 +182,15 @@ export function planSync(input: PlanInput): SyncPlan {
         const proposal: ReleaseProposal = {
           ...pendingRelease,
           ranges: opening,
-          id: JSON.stringify([sourceId, key, reason, rangesKey(opening)]),
+          id: JSON.stringify([
+            sourceId,
+            key,
+            reason,
+            rangesKey(opening),
+            // A release that was withdrawn and came back is a new question.
+            pendingRelease.since,
+            pendingRelease.wholeFeedVanished,
+          ]),
           sourceId,
           key,
           suspectedEcho: echo !== null,

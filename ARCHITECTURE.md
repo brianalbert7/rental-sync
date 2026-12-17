@@ -52,7 +52,7 @@ A permanently odd feed, such as one with a repeating event, is therefore always 
 
 ### 3. Approval is for exact nights
 
-A proposal's `id` contains the source, the event, the reason and the nights. If the feed changes between review and approval, the ids no longer match and nothing is released. This avoids a *time-of-check to time-of-use* bug: approving one thing and applying another.
+A proposal's `id` contains the source, the event, the reason, the nights and since when they have waited. The last part matters if a booking comes back and disappears again: that is a new question, and an old approval must not answer it. If the feed changes between review and approval, the ids no longer match and nothing is released. This avoids a *time-of-check to time-of-use* bug: approving one thing and applying another.
 
 ### 4. Identity is source plus UID
 

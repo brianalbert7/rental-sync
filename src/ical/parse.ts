@@ -72,15 +72,27 @@ export function parseCalendarText(input: string, maxLength: number): ParseResult
     return fail("malformed", "The file has content outside its calendar.");
   }
   if (roots.some(([, , children]) => children.some(isTwoEvents))) {
-    return fail("malformed", "Two events have run together, so lines are missing.");
+    return fail(
+      "malformed",
+      "An event has two starts, ends or UIDs, as if two events had run together.",
+    );
   }
   return { ok: true, calendars: roots.map(toRawCalendar) };
 }
 
-/** The lines between two events were lost. Others may be lost too, so no event can be relied on. */
+/**
+ * Two events with the lines between them lost look like one event with two
+ * starts, ends or UIDs. Others may have lost lines too, so none can be relied
+ * on. One event written badly looks the same, and is refused with it.
+ */
 function isTwoEvents([name, properties]: JCalComponent): boolean {
-  const count = (wanted: string) => properties.filter(([found]) => found === wanted).length;
-  return name === "vevent" && count("uid") > 1 && count("dtstart") > 1;
+  const names = properties.map(([found]) => found);
+  return (
+    name === "vevent" &&
+    ["uid", "dtstart", "dtend", "duration"].some(
+      (wanted) => names.indexOf(wanted) !== names.lastIndexOf(wanted),
+    )
+  );
 }
 
 /** RFC 5545, 3.6: these sit directly in a calendar. Inside another section they would go unseen. */

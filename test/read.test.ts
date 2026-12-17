@@ -78,6 +78,19 @@ describe("files that cannot be trusted are rejected whole", () => {
       ).replace("END:VEVENT\r\nBEGIN:VEVENT\r\n", ""),
       "malformed",
     ],
+    [
+      "two events run together, one without a UID",
+      calendar(
+        event(
+          "DTSTART;VALUE=DATE:20270801",
+          "UID:b",
+          "DTSTART;VALUE=DATE:20270901",
+          "DTEND;VALUE=DATE:20270903",
+        ),
+        stay("c", "2027-10-01", "2027-10-03"),
+      ),
+      "malformed",
+    ],
     ["text after the calendar", `${good}X-EXTRA:1\r\n`, "malformed"],
     ["a line that is not a property", calendar("Pat Example 555-0100"), "malformed"],
     ["version 1.0", good.replace("VERSION:2.0", "VERSION:1.0"), "unsupported-version"],
@@ -139,7 +152,7 @@ describe("what is not understood is reported, and makes the reading incomplete",
       ["UID:a", date, "DTEND;VALUE=DATE:20270612", "DURATION:P5D"],
       "end-and-duration",
     ],
-    ["two starts", ["UID:a", date, "DTSTART;VALUE=DATE:20270710"], "repeated-property"],
+    ["two states", ["UID:a", date, "STATUS:CONFIRMED", "STATUS:CANCELLED"], "repeated-property"],
     [
       "a time zone nobody defined",
       ["UID:a", "DTSTART;TZID=Beach Time:20270610T160000"],
