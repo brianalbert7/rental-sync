@@ -1,7 +1,7 @@
 // Installs the packed package into an empty project and uses it the way a host
 // would. Catches what unit tests cannot: missing files, wrong exports, broken types.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -17,6 +17,14 @@ try {
   const unexpected = packed.files
     .map((file) => file.path)
     .filter((path) => !/^(dist\/.+\.(js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(path));
+  for (const { types, default: code } of Object.values(
+    JSON.parse(readFileSync(join(root, "package.json"), "utf8")).exports,
+  )) {
+    for (const path of [types, code].filter(Boolean)) {
+      if (!packed.files.some((file) => `./${file.path}` === path))
+        throw new Error(`Missing ${path}`);
+    }
+  }
   if (unexpected.length > 0) throw new Error(`Unexpected files in the package: ${unexpected}`);
 
   writeFileSync(join(dir, "package.json"), '{"name":"consumer","private":true,"type":"module"}');

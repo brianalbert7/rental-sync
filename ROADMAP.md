@@ -25,9 +25,11 @@ Left, because each needs real feeds used with their owners' permission:
 
 Still to confirm with real feeds: whether any platform exports the nights it imported, and under which IDs.
 
-## Phase 4: Release
+## Phase 4: Release (prepared)
 
-- Versioning policy, changelog, release workflow, published package
+Done: versioning policy, changelog, release workflow, public API check, private data check, schema version for SQLite.
+
+Left, because each needs the owner's decision: the public repository, the first run of CI on GitHub, and the first version on npm.
 
 ## Phase 5: First host application
 

@@ -40,16 +40,21 @@
   "scripts": {
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit && tsc -p demo --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "check:package": "npm run build && publint --strict && node scripts/check-package.mjs",
+    "check:api": "npm run build && node scripts/check-api.mjs",
+    "api:accept": "npm run build && node scripts/check-api.mjs --write",
+    "check:private": "node scripts/check-private.mjs",
+    "check:release": "node scripts/check-release.mjs",
     "demo": "node scripts/build-demo.mjs --serve",
     "build:demo": "node scripts/build-demo.mjs",
     "inspect-feed": "npm run --silent build && node scripts/inspect-feed.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run test:coverage && npm run build:demo && npm run check:package"
+    "verify": "npm run lint && npm run typecheck && npm run test:coverage && npm run build:demo && npm run check:api && npm run check:package && npm run check:private"
   },
   "dependencies": {
     "ical.js": "2.2.1"

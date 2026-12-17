@@ -11,6 +11,13 @@ import { type Attempt, type HistoryStore, nextState, type SourceState } from "..
 import type { ExternalBlock, SyncPlan } from "../plan.js";
 import type { BlockStore, StoredBlocks } from "../store.js";
 
+/**
+ * Raise this when the tables change, and add the step that brings an older file
+ * up to date. It has its own table because the file may belong to the host,
+ * which may use SQLite's `user_version` itself.
+ */
+const SCHEMA_VERSION = 1;
+
 const SCHEMA = `
   create table if not exists rental_sync_sources (
     source_id text primary key,
@@ -42,7 +49,28 @@ export class SqliteStore implements BlockStore, HistoryStore {
     this.#db = new DatabaseSync(path);
     // Wait for another process instead of failing at once.
     this.#db.exec("pragma busy_timeout = 5000; pragma foreign_keys = on;");
-    this.#transaction(() => this.#db.exec(SCHEMA));
+    try {
+      this.#transaction(() => this.#prepare());
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+  }
+
+  #prepare(): void {
+    this.#db.exec(
+      "create table if not exists rental_sync_schema (version integer not null) strict;",
+    );
+    const found = this.#db.prepare("select version from rental_sync_schema").get()?.version;
+    if (found === undefined) {
+      this.#db.prepare("insert into rental_sync_schema (version) values (?)").run(SCHEMA_VERSION);
+    } else if (found !== SCHEMA_VERSION) {
+      // Guessing could lose blocks, and a lost block opens a night.
+      throw new Error(
+        `This database has Rental Sync schema version ${found}, but this release needs ${SCHEMA_VERSION}`,
+      );
+    }
+    this.#db.exec(SCHEMA);
   }
 
   close(): void {

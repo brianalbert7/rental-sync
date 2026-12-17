@@ -6,13 +6,14 @@ Run everything with `npm run verify`. Last run 16 December 2026 on macOS with No
 |---|---|
 | Lint and formatting (Biome) | Pass |
 | Types (TypeScript 7, strict) | Pass |
-| Tests (Vitest) | 283 pass |
+| Tests (Vitest) | 300 pass |
 | Coverage | 98% statements, 94% branches |
 | Packed package installed in an empty project: `import`, `require`, types | Pass |
 | Next.js 16.5.2, React 18, TypeScript 5.9: production build that runs a sync with the SQLite store (by hand) | Pass |
 | `npm audit` | 0 vulnerabilities |
 | Tests on Node 24.24 (by hand) | Pass |
-| CI on GitHub | **Not run yet** |
+| Release rehearsed in a separate clone, staged to a made-up npm server on this machine (by hand) | Pass |
+| CI and release workflows on GitHub | **Not run yet** |
 | Public Google holiday calendar, downloaded twice (by hand) | Pass: 317 events, same IDs both times |
 | Real Airbnb and Vrbo calendars | **Not tested yet** |
 
@@ -70,6 +71,14 @@ Coverage shows which lines ran, not whether a test would fail if they were wrong
 Phase 2 repeated this with 25 bugs in the download, storage and retry code. 24 were caught at first; a test was added for the last. The download tests also found a real bug while being written: a timeout in the middle of a file was reported as a file cut short.
 
 Phase 3 repeated it with 22 bugs in the new code. Three survived, and looking at them revealed a real fault: a copy that got a new ID at every read was never treated as real, however long it stayed. The code was corrected, tests were added, and all 22 are now caught.
+
+## The release rehearsal
+
+In a throwaway clone, with the three blockers removed, the workflow's commands were run one by one: the tag check, all checks, packing, and `npm stage publish` with npm 12.2.3 and Node 24 to a small server on this machine that accepts anything. A wrong tag and an unexpected API change were both refused.
+
+The first try showed that packing without building first made a package with no code in it, and nothing complained. Packing now always builds, and the package check fails if an entry point is missing.
+
+Not covered: GitHub running the workflow, npm accepting it, and everything in RELEASING.md under "Setting up, once".
 
 ## The demo in a browser
 

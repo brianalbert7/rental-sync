@@ -1,0 +1,86 @@
+# Runs when a version tag is pushed. It ends with two things waiting for a
+# person: a package staged on npm, and a draft release on GitHub. Nothing here
+# can make a version public. RELEASING.md explains the setup.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          # A poisoned cache could change what is released.
+          package-manager-cache: false
+      - run: node scripts/check-release.mjs "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm run verify
+      - run: npm run check:private -- --history
+      - run: npm audit --omit=dev
+      - run: |
+          mkdir release
+          npm pack --pack-destination release
+          node scripts/check-release.mjs --notes > release/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  # Separate from the build: the code that may talk to npm as this project never
+  # runs a dependency's code, and the build never gets that permission.
+  stage:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      # Staged publishing needs npm 11.15 or newer.
+      - run: npm install --global npm@12.2.3
+      - run: npm stage publish ./release/*.tgz --access public
+
+  draft:
+    needs: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - run: |
+          gh release create "$GITHUB_REF_NAME" release/*.tgz --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file release/notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

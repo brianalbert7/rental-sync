@@ -1,6 +1,6 @@
 # Status
 
-**16 December 2026. Phase 3 complete. Two Phase 2 items and all provider behaviour wait for real Airbnb and Vrbo feeds.**
+**16 December 2026. Phase 4 prepared; nothing published. Two Phase 2 items and all provider behaviour wait for real Airbnb and Vrbo feeds.**
 
 | Feature | State |
 |---|---|
@@ -19,12 +19,13 @@
 | Ready-made approval rule | Not started |
 | Outbound calendars | Done. The host serves them |
 | Loop prevention | Done, and tested with simulated sites only |
+| Release workflow, API and privacy checks | Written and rehearsed locally. Never run on GitHub |
 | Interactive demo | Done: `npm run demo` |
 
 ## Known limits
 
 - Never run against a real Airbnb or Vrbo feed. One public Google calendar has been downloaded and read.
-- The CI workflow has not run on GitHub: the repository has not been pushed.
+- The CI and release workflows have not run on GitHub: the repository has not been pushed.
 - Repeating events are reported, not expanded.
 - Past blocks and old attempts are kept until the host deletes them.
 - A file that is valid but has lost events in the middle looks complete. The lost events become release proposals, so nothing opens by itself.

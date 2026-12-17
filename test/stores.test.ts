@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   type Attempt,
@@ -179,6 +180,20 @@ describe("SqliteStore", () => {
     expect(await after.load("one")).toEqual(blocks);
     expect(await after.state("one")).toEqual(state);
     after.close();
+  });
+
+  it("refuses a file from a release with other tables, and leaves it alone", async () => {
+    const file = newFile();
+    const store = new SqliteStore(file);
+    await store.commit(planFor([], calendar(A)), "0");
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("update rental_sync_schema set version = 2");
+    expect(() => new SqliteStore(file)).toThrow("schema version 2");
+    expect(db.prepare("select count(*) as n from rental_sync_blocks").get()?.n).toBe(1);
+    db.exec("update rental_sync_schema set version = 1");
+    db.close();
+    expect((await new SqliteStore(file).load("one")).blocks).toHaveLength(1);
   });
 
   it("checks the revision across connections to one file", async () => {

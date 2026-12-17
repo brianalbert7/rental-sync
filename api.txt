@@ -1,0 +1,335 @@
+# rental-sync
+
+export declare class CalendarUnavailable extends Error implements FetchFailure {
+    readonly name = "CalendarUnavailable";
+    readonly code: FetchFailureCode;
+    readonly retryable: boolean;
+    readonly httpStatus?: number;
+    readonly retryAfterMs?: number;
+    constructor(failure: FetchFailure);
+}
+
+export declare class MemoryBlockStore implements BlockStore {
+    #private;
+    load(sourceId: string): Promise<StoredBlocks>;
+    commit(plan: SyncPlan, revision: string): Promise<boolean>;
+}
+
+export declare class MemoryHistoryStore implements HistoryStore {
+    #private;
+    state(sourceId: string): Promise<SourceState | null>;
+    record(attempt: Attempt): Promise<void>;
+    recent(sourceId: string, limit: number): Promise<readonly Attempt[]>;
+}
+
+export declare function addDays(day: CalendarDate, count: number): CalendarDate;
+
+export declare function applyPlan(stored: readonly ExternalBlock[], plan: SyncPlan): ExternalBlock[];
+
+export declare function approveReleases(ids: Iterable<string>): ApproveRelease;
+
+export declare function dateRange(start: string, end: string): DateRange;
+
+export declare function dayAt(instant: Date, timeZone: string): CalendarDate;
+
+export declare function findConflicts(occupancies: readonly Occupancy[]): Conflict[];
+
+export declare function freshness(state: SourceState | null, now: Date, staleAfterMs: number): Freshness;
+
+export declare function isDue(state: SourceState | null, now: Date): boolean;
+
+export declare function mergeRanges(ranges: readonly DateRange[]): DateRange[];
+
+export declare function nextState(before: SourceState | null, attempt: Attempt): SourceState;
+
+export declare function nightsOf(range: DateRange): CalendarDate[];
+
+export declare function occupancyOf(block: ExternalBlock, propertyId: string): Occupancy;
+
+export declare function outboundRanges(occupancies: readonly Occupancy[], { propertyId, destination, today }: OutboundOptions): DateRange[];
+
+export declare function parseCalendarDate(value: string): CalendarDate | null;
+
+export declare function planSync(input: PlanInput): SyncPlan;
+
+export declare function readFeed(text: string, options: ReadOptions): FeedReading;
+
+export declare function reportConflicts(occupancies: readonly Occupancy[], { today, nameOf }: ReportOptions): ReportedConflict[];
+
+export declare function subtractRanges(from: readonly DateRange[], remove: readonly DateRange[]): DateRange[];
+
+export declare function syncDue(sources: readonly ScheduledSource[], options: ScheduleOptions): Promise<ScheduledResult[]>;
+
+export declare function syncSource(request: SyncRequest): Promise<SyncOutcome>;
+
+export declare function toCalendarDate(value: string): CalendarDate;
+
+export declare function unavailableRanges(occupancies: readonly Occupancy[], propertyId: string): DateRange[];
+
+export declare function writeCalendar(ranges: readonly DateRange[], options: WriteOptions): string;
+
+export interface Attempt {
+    readonly sourceId: string;
+    readonly startedAt: string;
+    readonly finishedAt: string;
+    readonly result: "complete" | "incomplete" | "rejected" | "unavailable" | "superseded";
+    readonly failure: FetchFailure | null;
+    readonly issues: readonly IssueCode[];
+    readonly changes: number;
+    readonly awaitingApproval: number;
+    readonly nextAttemptAt: string;
+}
+
+export interface BlockChange {
+    readonly kind: "add" | "update" | "remove";
+    readonly key: string;
+    readonly before: ExternalBlock | null;
+    readonly after: ExternalBlock | null;
+    readonly blocked: readonly DateRange[];
+    readonly released: readonly DateRange[];
+}
+
+export interface BlockStore {
+    load(sourceId: string): Promise<StoredBlocks>;
+    commit(plan: SyncPlan, revision: string): Promise<boolean>;
+}
+
+export interface CalendarInput {
+    read(): Promise<string>;
+}
+
+export interface Claim {
+    readonly key: string;
+    readonly ranges: readonly DateRange[];
+}
+
+export interface Conflict {
+    readonly propertyId: string;
+    readonly a: Occupancy;
+    readonly b: Occupancy;
+    readonly nights: readonly DateRange[];
+    readonly sameNights: boolean;
+    readonly likelyCopy: boolean;
+}
+
+export interface DateRange {
+    readonly start: CalendarDate;
+    readonly end: CalendarDate;
+}
+
+export interface EchoMark {
+    readonly unsentSince: string | null;
+}
+
+export interface EchoOptions {
+    readonly sent: readonly DateRange[];
+    readonly graceMs?: number;
+    readonly verdict?: (key: string) => "own" | "copy" | undefined;
+}
+
+export interface ExternalBlock {
+    readonly sourceId: string;
+    readonly key: string;
+    readonly ranges: readonly DateRange[];
+    readonly pendingRelease: PendingRelease | null;
+    readonly echo: EchoMark | null;
+}
+
+export interface FeedIssue {
+    readonly code: IssueCode;
+    readonly severity: IssueSeverity;
+    readonly message: string;
+    readonly event?: number;
+    readonly uid?: string;
+}
+
+export interface FetchFailure {
+    readonly code: FetchFailureCode;
+    readonly retryable: boolean;
+    readonly httpStatus?: number;
+    readonly retryAfterMs?: number;
+}
+
+export interface HistoryStore {
+    state(sourceId: string): Promise<SourceState | null>;
+    record(attempt: Attempt): Promise<void>;
+    recent(sourceId: string, limit: number): Promise<readonly Attempt[]>;
+}
+
+export interface Occupancy {
+    readonly id: string;
+    readonly propertyId: string;
+    readonly sourceId: string | null;
+    readonly ranges: readonly DateRange[];
+    readonly suspectedEcho?: boolean;
+}
+
+export interface OutboundOptions {
+    readonly propertyId: string;
+    readonly destination: string | null;
+    readonly today: CalendarDate;
+}
+
+export interface PendingRelease {
+    readonly reason: ReleaseReason;
+    readonly since: string;
+    readonly ranges: readonly DateRange[];
+    readonly wholeFeedVanished: boolean;
+}
+
+export interface PlanInput {
+    readonly sourceId: string;
+    readonly stored: readonly ExternalBlock[];
+    readonly reading: FeedReading;
+    readonly now: Date;
+    readonly today: CalendarDate;
+    readonly approveRelease?: ApproveRelease;
+    readonly echoes?: EchoOptions;
+}
+
+export interface ReadOptions {
+    readonly propertyTimeZone: string;
+    readonly freeEvents?: "block" | "ignore";
+    readonly ownCalendarIds?: readonly string[];
+    readonly maxLength?: number;
+}
+
+export interface ReleaseProposal extends PendingRelease {
+    readonly id: string;
+    readonly sourceId: string;
+    readonly key: string;
+    readonly suspectedEcho: boolean;
+}
+
+export interface ReportOptions {
+    readonly today: CalendarDate;
+    readonly nameOf: (sourceId: string | null) => string;
+}
+
+export interface ReportedConflict extends Conflict {
+    readonly text: string;
+}
+
+export interface ScheduleOptions {
+    readonly history: HistoryStore;
+    readonly concurrency?: number;
+    readonly now?: () => Date;
+    readonly random?: () => number;
+}
+
+export interface ScheduledSource extends Omit<SyncRequest, "preview" | "now"> {
+    readonly everyMs: number;
+}
+
+export interface SourceState {
+    readonly lastAttemptAt: string;
+    readonly lastReadAt: string | null;
+    readonly lastCompleteAt: string | null;
+    readonly consecutiveFailures: number;
+    readonly nextAttemptAt: string;
+}
+
+export interface StoredBlocks {
+    readonly blocks: readonly ExternalBlock[];
+    readonly revision: string;
+}
+
+export interface SyncPlan {
+    readonly sourceId: string;
+    readonly changes: readonly BlockChange[];
+    readonly awaitingApproval: readonly ReleaseProposal[];
+    readonly releasesWithheld: boolean;
+}
+
+export interface SyncRequest extends ReadOptions {
+    readonly sourceId: string;
+    readonly input: CalendarInput;
+    readonly store: BlockStore;
+    readonly approveRelease?: ApproveRelease;
+    readonly echoes?: Omit<EchoOptions, "sent"> & {
+        readonly sent: () => Promise<readonly DateRange[]>;
+    };
+    readonly preview?: boolean;
+    readonly now?: () => Date;
+}
+
+export interface Withdrawal {
+    readonly key: string;
+    readonly reason: "cancelled" | "marked-free";
+}
+
+export interface WriteOptions {
+    readonly calendarId: string;
+    readonly now: Date;
+}
+
+export type ApproveRelease = (proposal: ReleaseProposal) => boolean;
+
+export type CalendarDate = string & {
+    readonly [calendarDate]: true;
+};
+
+export type FeedReading = {
+    readonly status: "complete" | "incomplete";
+    readonly claims: readonly Claim[];
+    readonly withdrawals: readonly Withdrawal[];
+    readonly issues: readonly FeedIssue[];
+} | {
+    readonly status: "rejected";
+    readonly issues: readonly FeedIssue[];
+};
+
+export type FetchFailureCode = "invalid-url" | "host-not-allowed" | "address-not-allowed" | "too-many-redirects" | "http-status" | "too-large" | "cut-short" | "unsupported-encoding" | "timeout" | "cancelled" | "network"
+ | "unknown";
+
+export type Freshness = "never-read" | "stale" | "incomplete" | "current";
+
+export type IssueCode = keyof typeof SEVERITY;
+
+export type IssueSeverity = (typeof SEVERITY)[IssueCode];
+
+export type ReleaseReason = "missing" | "dates-changed" | Withdrawal["reason"];
+
+export type ScheduledResult = {
+    readonly sourceId: string;
+    readonly status: "not-due";
+} | {
+    readonly sourceId: string;
+    readonly status: "synced";
+    readonly outcome: SyncOutcome;
+    readonly attempt: Attempt;
+}
+ | {
+    readonly sourceId: string;
+    readonly status: "error";
+    readonly error: unknown;
+};
+
+export type SyncOutcome =
+
+# rental-sync/fetch
+
+export declare function normalizeFeedUrl(link: string): string | null;
+
+export declare function remoteCalendar(link: string, options?: DownloadOptions): CalendarInput;
+
+export interface DownloadOptions {
+    readonly allowHost?: (host: string) => boolean;
+    readonly timeoutMs?: number;
+    readonly maxBytes?: number;
+    readonly maxRedirects?: number;
+    readonly signal?: AbortSignal;
+}
+
+# rental-sync/sqlite
+
+export declare class SqliteStore implements BlockStore, HistoryStore {
+    #private;
+    constructor(path: string);
+    close(): void;
+    load(sourceId: string): Promise<StoredBlocks>;
+    commit(plan: SyncPlan, revision: string): Promise<boolean>;
+    state(sourceId: string): Promise<SourceState | null>;
+    record(attempt: Attempt): Promise<void>;
+    recent(sourceId: string, limit: number): Promise<readonly Attempt[]>;
+}

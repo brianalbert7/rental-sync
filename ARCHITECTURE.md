@@ -165,10 +165,22 @@ A mark can be wrong: two guests may really have booked the same nights. So:
 
 `npm run demo` bundles `demo/main.ts` with the library into one page. There is no server behind it, so it cannot leak or store anything, and the demo cannot drift from the code. esbuild is a development dependency only.
 
-### 20. Other choices
+### 20. A release waits for a person
+
+The release workflow can only *stage* a package on npm. Making it public takes two-factor authentication by a person. The usual way, a workflow that publishes with a stored token, means that anyone who gets the token, or gets a change into the workflow, can ship code to every user.
+
+Building and staging are separate jobs. Building runs code from dependencies, so it gets no permissions; staging has the permission, and runs none of that code.
+
+*Cost:* a release cannot be fully automatic, and the first one has manual setup. [RELEASING.md](RELEASING.md) has the steps.
+
+### 21. The SQLite file knows its version
+
+A release that finds tables from another version stops instead of guessing, because a lost block would open a night. The number is in its own table, not in SQLite's `user_version`, since the file may belong to the host.
+
+### 22. Other choices
 
 - **ES modules only.** Every supported Node version can also `require` them.
-- **`private: true`** in `package.json` makes an accidental `npm publish` fail. Remove it in Phase 4.
+- **`private: true`** in `package.json` makes an accidental `npm publish` fail. It goes just before the first release.
 - **`skipLibCheck`** is on because ical.js ships types that do not compile under strict settings. They do not reach this package's public types; `check:package` checks those without it.
 
 ## Fitting it into an application

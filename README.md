@@ -2,7 +2,7 @@
 
 Keeps vacation rental calendars (iCalendar, `.ics`) in step between sites, without ever quietly reopening a night.
 
-> **Status: Phase 3 of 5 done.** It reads feeds, plans changes, reports conflicts and writes calendars for other sites. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
+> **Status: Phase 4 of 5, ready to release but not released.** It reads feeds, plans changes, reports conflicts and writes calendars for other sites. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
 
 ## The problem
 
@@ -25,6 +25,10 @@ npm run demo
 ```
 
 Then open http://localhost:4173. Two made-up booking sites and one house run on the real library. Cancel a booking, break a feed, or let the sites copy each other, and watch what stays blocked.
+
+## Install
+
+It is not on npm yet. To use it now, run `npm pack` here and install the `.tgz` file in your project, as [RELEASING.md](RELEASING.md#using-it-without-npm) describes.
 
 ## Example
 
@@ -145,10 +149,10 @@ npm ci
 npm run verify
 ```
 
-`verify` runs lint, type checks, tests with coverage, builds the demo, and installs the packed package into an empty project. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
+`verify` runs lint, type checks, tests with coverage, builds the demo, compares the public API with `api.txt`, installs the packed package into an empty project, and looks for private data. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
 
 ## More
 
-[Architecture and decisions](ARCHITECTURE.md) · [Verification](VERIFICATION.md) · [Roadmap](ROADMAP.md) · [Status](STATUS.md)
+[Architecture and decisions](ARCHITECTURE.md) · [Verification](VERIFICATION.md) · [Changelog](CHANGELOG.md) · [Releasing](RELEASING.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md) · [Status](STATUS.md)
 
 MIT licensed. The one runtime dependency, [ical.js](https://github.com/kewisch/ical.js), is under MPL-2.0.
