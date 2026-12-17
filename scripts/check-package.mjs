@@ -43,6 +43,18 @@ if (!(error instanceof CalendarUnavailable)) throw new Error("entry points must 
 if ((await new SqliteStore(":memory:").load("a")).blocks.length !== 0) throw new Error("not empty");
 `,
   );
+  // The examples in the README must compile. These are what the reader supplies.
+  const examples = [...readFileSync(join(root, "README.md"), "utf8").matchAll(/```ts\n(.*?)```/gs)];
+  if (examples.length === 0) throw new Error("No examples found in the README");
+  writeFileSync(
+    join(dir, "readme.ts"),
+    `import type { DateRange } from "rental-sync";
+declare const feedLink: string;
+declare const approvedIds: string[];
+declare const yourStays: { id: string; nights: DateRange }[];
+declare function nightsWeSendTo(sourceId: string): DateRange[];
+${examples.map(([, code]) => code).join("\n")}`,
+  );
   // No skipLibCheck: the published types must stand on their own.
   for (const [module, resolution] of [
     ["nodenext", "nodenext"],
@@ -51,7 +63,7 @@ if ((await new SqliteStore(":memory:").load("a")).blocks.length !== 0) throw new
     run(process.execPath, [
       join(root, "node_modules/typescript/bin/tsc"),
       ...["--strict", "--target", "es2022", "--types", "", "--outDir", `out-${resolution}`],
-      ...["--module", module, "--moduleResolution", resolution, "use.ts"],
+      ...["--module", module, "--moduleResolution", resolution, "use.ts", "readme.ts"],
     ]);
     run(process.execPath, [`out-${resolution}/use.js`]);
   }

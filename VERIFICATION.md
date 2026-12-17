@@ -9,6 +9,9 @@ Run everything with `npm run verify`. Last run 16 December 2026 on macOS with No
 | Tests (Vitest) | 300 pass |
 | Coverage | 98% statements, 94% branches |
 | Packed package installed in an empty project: `import`, `require`, types | Pass |
+| Examples in the README compile against the installed package | Pass |
+| Main README example, run from an unrelated project on a public Google calendar (by hand) | Pass |
+| Every file version and commit message on `main` searched for secrets, personal data and calendar links, and compared with the author's private application (by hand) | Nothing found |
 | Next.js 16.5.2, React 18, TypeScript 5.9: production build that runs a sync with the SQLite store (by hand) | Pass |
 | `npm audit` | 0 vulnerabilities |
 | Tests on Node 24.24 (by hand) | Pass |

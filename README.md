@@ -12,10 +12,20 @@ A rental listed on several sites keeps its calendars in step through iCalendar l
 - A check-out day is not a booked night. Off by one, and you lose a night or sell it twice.
 - 2 a.m. on the 11th in UTC is still the evening of the 10th in Florida.
 - A site that gives its events new IDs can look like every booking was cancelled and remade.
-
 - Two sites that import each other's calendars can keep a cancelled stay alive for ever.
 
 Rental Sync follows one rule: **new nights are blocked at once, but a night is reopened only when your code approves that exact release.**
+
+## What works today
+
+- Reads calendars from a link, safely, or from any text you give it
+- Blocks new nights, and proposes releases for your approval
+- Reports conflicts between sites and with your own stays
+- Writes a calendar for each other site, with dates only, and stops loops between sites
+- Retries, keeps history, and says when a calendar has gone stale
+- Stores everything in memory, in SQLite, or in your own database
+
+[STATUS.md](STATUS.md) lists what is missing, and [what it does not do](#what-it-does-not-do) is below.
 
 ## See it work
 
@@ -33,7 +43,7 @@ It is not on npm yet. To use it now, run `npm pack` here and install the `.tgz` 
 ## Example
 
 ```ts
-import { approveReleases, syncSource } from "rental-sync";
+import { syncSource } from "rental-sync";
 import { remoteCalendar } from "rental-sync/fetch";
 import { SqliteStore } from "rental-sync/sqlite";
 
@@ -51,13 +61,18 @@ if (outcome.status === "saved" || outcome.status === "unchanged") {
   for (const release of outcome.plan.awaitingApproval) {
     console.log(release.reason, release.ranges, "missing since", release.since);
   }
-
-  // After someone has reviewed them. The feed is read again, and a release that
-  // no longer matches what was reviewed is not applied.
-  const reviewed = outcome.plan.awaitingApproval.map((release) => release.id);
-  await syncSource({ ...request, approveRelease: approveReleases(reviewed) });
 }
 ```
+
+Show those releases to a person, and keep the `id` of each one they approve. Then:
+
+```ts
+import { approveReleases } from "rental-sync";
+
+await syncSource({ ...request, approveRelease: approveReleases(approvedIds) });
+```
+
+The feed is read again, and a release that no longer matches what was approved is not applied. Do not pass every `id` along by itself: that skips the check that keeps a booked night from being sold.
 
 Set `preview: true` to see the plan without saving anything.
 
@@ -80,13 +95,21 @@ freshness(await store.state("beach-house/airbnb"), new Date(), 6 * HOUR);
 Give each site its **own** calendar. It holds your nights and the other sites' nights, but never that site's own.
 
 ```ts
-import { outboundRanges, writeCalendar } from "rental-sync";
+import { dayAt, type Occupancy, occupancyOf, outboundRanges, writeCalendar } from "rental-sync";
 
+const propertyId = "beach-house";
+const { blocks } = await store.load("beach-house/airbnb"); // and each other source
+const occupancies: Occupancy[] = [
+  ...blocks.map((block) => occupancyOf(block, propertyId)),
+  ...yourStays.map(({ id, nights }) => ({ id, propertyId, sourceId: null, ranges: [nights] })),
+];
+
+const today = dayAt(new Date(), "America/New_York");
 const ranges = outboundRanges(occupancies, { propertyId, destination: "beach-house/vrbo", today });
 const text = writeCalendar(ranges, { calendarId: "beach-house-vrbo", now: new Date() });
 ```
 
-`occupancies` are your own stays plus every stored block (`occupancyOf(block, propertyId)`). The file holds dates and "Not available", nothing else. When you serve it:
+The file holds dates and "Not available", nothing else. When you serve it:
 
 - Use a long random link that ends in `.ics`. Airbnb requires that ending.
 - If your data cannot be read, answer with an error, never an empty calendar. The site may take "empty" to mean "all free".
@@ -97,15 +120,17 @@ const text = writeCalendar(ranges, { calendarId: "beach-house-vrbo", now: new Da
 Pass two more options to `syncSource` or `syncDue`:
 
 ```ts
-{
+await syncSource({
   ...request,
   ownCalendarIds: ["beach-house-airbnb", "beach-house-vrbo"],
   // Only for a site that puts imported nights into its own calendar under new IDs.
   echoes: { sent: async () => nightsWeSendTo("beach-house/airbnb") },
-}
+});
 ```
 
-The first skips our own events when they come back. The second marks blocks that are probably copies of ours: they still block, but are not passed on. It is a guess, with a cost described in [decision 18](ARCHITECTURE.md). With `syncDue`, also pass `concurrency: 1`, so that each read sees the result of the one before. And do not connect two sites directly to each other as well as through Rental Sync.
+The first skips our own events when they come back. The second marks blocks that are probably copies of ours: they still block, but are not passed on. It is a guess, with a cost described in [decision 18](ARCHITECTURE.md#18-copies-under-new-ids-are-marked-not-ignored). With `syncDue`, also pass `concurrency: 1`, so that each read sees the result of the one before. And do not connect two sites directly to each other as well as through Rental Sync.
+
+### The parts
 
 `syncSource` joins smaller pure functions that you can also use alone:
 
@@ -131,6 +156,8 @@ The first skips our own events when they come back. The second marks blocks that
 - **It cannot prevent double bookings.** Sites refresh calendars on their own schedule, often hours apart. Two guests can book the same night in between.
 - **It is not real-time.**
 - **It does not know what is a booking.** Feeds also contain owner blocks and preparation days. An event means "unavailable", nothing more.
+- **It cannot always tell a copy from a real booking.** See [decision 18](ARCHITECTURE.md#18-copies-under-new-ids-are-marked-not-ignored). Both are reported.
+- **It does not serve web pages or run by itself.** Your application supplies the timer, the links and the approval screen.
 - **It does not expand repeating events.** They are reported, and stop releases, but only the first dates are blocked.
 - **It keeps no guest details.** Names, summaries and descriptions are never returned or put in error messages. An event's ID is kept, because identity depends on it.
 
@@ -149,7 +176,7 @@ npm ci
 npm run verify
 ```
 
-`verify` runs lint, type checks, tests with coverage, builds the demo, compares the public API with `api.txt`, installs the packed package into an empty project, and looks for private data. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
+`verify` runs lint, type checks, tests with coverage, builds the demo, compares the public API with `api.txt`, compiles the examples above, installs the packed package into an empty project, and looks for private data. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
 
 ## More
 
