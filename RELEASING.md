@@ -37,11 +37,12 @@ tag v0.1.0 ──► build: every check, then one .tgz
 
 ## Before the repository is public
 
-These cannot be undone afterwards.
+Publishing cannot be undone, so these were settled first:
 
-1. Decide about the author's email address: it is in every commit. `npm run check:private -- --history` says whether real addresses are there.
-2. Confirm the license in `LICENSE`.
-3. Run that same command and read the result. It knows common shapes only, so also read the files.
+- **License:** MIT, confirmed by the owner on 16 December 2026.
+- **Author's address:** every commit uses a GitHub no-reply address.
+
+Just before making it public, run `npm run check:private -- --history` once more and read the result. It knows common shapes only, so also read the files.
 
 ## Setting up, once
 
