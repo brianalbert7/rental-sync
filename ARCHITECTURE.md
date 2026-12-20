@@ -165,6 +165,10 @@ A mark can be wrong: two guests may really have booked the same nights. So:
 
 *Cost:* suppose a real booking is marked, and the other stay is then cancelled. For up to the grace period, other sites are not told about the real one. That is why `echoes` is off unless the host turns it on, for sites known to do this. Whether Airbnb or Vrbo do is not confirmed.
 
+*Not for owners who copy by hand.* A booking on one site and the owner's own copy on the other look the same here. If the copy is read first, the real booking is the new block, and it is marked. It is then not sent to the other site, and removing the copy there opens the nights. `copies.test.ts` shows it. Leave `echoes` off while copies are made by hand.
+
+*Not solved:* two sites that import each other directly, if both pass on what they import. They keep a cancelled stay alive by themselves, also when this library sends nothing. Only removing a link ends it. With a link in one direction the sites alone are fine, but also sending to them closes the circle.
+
 *Not solved:* a stay made and cancelled between two reads, when both sites are also read at the same moment, can leave two unmarked copies. The nights stay blocked and show up as a conflict until a person gives a verdict. Reading one property's sources one after another avoids it. `syncDue` reads four at a time by default, so pass `concurrency: 1` when using `echoes`.
 
 ### 19. The demo is one file that runs the real library
@@ -194,7 +198,7 @@ A release that finds tables from another version stops instead of guessing, beca
 The host provides a `BlockStore` and `HistoryStore` over its own database, an approval policy, and something that calls `syncDue`. `src/node/sqlite.ts` is the example to follow; run the cases in `test/stores.test.ts` against a new store. It must also:
 
 1. Keep external blocks apart from its own reservations and manual blocks. Rental Sync never sees those and so cannot delete them.
-2. Treat a release as "this source no longer needs the night". The night is available only if nothing else holds it: see `unavailableRanges`.
+2. Treat a release as "this source no longer needs the night". The night is available only if nothing else holds it: see `unavailableRanges`. If you send calendars to sites, also compare `outboundRanges` for each site before and after. A site is never sent its own nights, so one can open there while another source still holds it here.
 3. Check who may see or change a source. Rental Sync knows nothing about users or tenants.
 4. Store links encrypted, and decide who may enter one.
 5. Delete old attempts and past blocks when it no longer wants them.
