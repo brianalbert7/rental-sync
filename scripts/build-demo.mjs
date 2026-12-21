@@ -1,11 +1,13 @@
-// Builds the demo into one file that needs no server or network: demo/dist/index.html.
+// Builds a demo into one file that needs no server or network: <folder>/dist/index.html.
+// The folder is demo (the sandbox) or, with --showcase, showcase (the guided story).
 // With --serve, also shows it at http://localhost:4173.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-const path = (name) => fileURLToPath(new URL(`../demo/${name}`, import.meta.url));
+const folder = process.argv.includes("--showcase") ? "showcase" : "demo";
+const path = (name) => fileURLToPath(new URL(`../${folder}/${name}`, import.meta.url));
 const { outputFiles } = await build({
   entryPoints: [path("main.ts")],
   bundle: true,
@@ -21,7 +23,7 @@ const script = outputFiles[0].text.replaceAll("</script", "<\\/script");
 const html = readFileSync(path("index.html"), "utf8").replace("/*BUNDLE*/", () => script);
 mkdirSync(path("dist"), { recursive: true });
 writeFileSync(path("dist/index.html"), html);
-console.log(`Built demo/dist/index.html (${Math.round(html.length / 1024)} KB)`);
+console.log(`Built ${folder}/dist/index.html (${Math.round(html.length / 1024)} KB)`);
 
 if (process.argv.includes("--serve")) {
   createServer((_request, response) =>
