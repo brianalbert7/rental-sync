@@ -136,11 +136,16 @@ describe("starting without what it needs", () => {
 describe("an error that nothing caught", () => {
   const link = "https://calendar.example.com/s3cret-token/private.ics";
 
-  // Thrown or rejected after the service has started, from outside its code,
+  // Thrown or rejected once the service is listening, from outside its code,
   // with a message that holds a calendar link, as a library error one day might.
+  // It waits for "Listening" rather than a fixed time: starting takes longer
+  // on a slow machine, and a fixed delay once fired before it.
+  const once = (failure: string) =>
+    `const log = console.log; console.log = (...a) => { log(...a);
+       if (String(a[0]).startsWith("Listening")) setTimeout(() => { ${failure} }, 0); };`;
   it.each([
-    ["a thrown error", `setTimeout(() => { throw new Error("read ${link}") }, 300)`],
-    ["a rejected promise", `setTimeout(() => { Promise.reject(new Error("read ${link}")) }, 300)`],
+    ["a thrown error", once(`throw new Error("read ${link}")`)],
+    ["a rejected promise", once(`Promise.reject(new Error("read ${link}"))`)],
   ])("ends the process with code 1 and prints neither message nor stack: %s", async (_, code) => {
     const port = await freePort();
     const { exited, output } = run({ ...ready, PORT: String(port) }, code);
