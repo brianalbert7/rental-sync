@@ -51,6 +51,8 @@ interface World {
   waiting: ReadonlyMap<string, readonly ReleaseProposal[]>;
   log: string[][];
   clock: number;
+  /** Something changed on a site since the last sync. */
+  dirty: boolean;
 }
 
 function newWorld(): World {
@@ -71,6 +73,7 @@ function newWorld(): World {
     waiting: new Map(),
     log: [],
     clock: Date.parse("2027-06-01T13:00:00Z"),
+    dirty: false,
   };
 }
 
@@ -201,6 +204,7 @@ function tell(outcome: SyncOutcome): string {
 
 async function hour(): Promise<void> {
   world.clock += HOUR;
+  world.dirty = false;
   world.log.unshift([]);
   for (const site of world.sites) {
     const reading = readFeed(publishedFor(site), { propertyTimeZone: ZONE });
@@ -328,11 +332,24 @@ function mark(range: DateRange, kind: string, label = ""): HTMLElement | null {
   );
 }
 
-function row(name: string, note: string, group: boolean, ...content: Child[]): HTMLElement {
+/** A row of the board. Rental Sync's own rows are tinted and tagged. */
+function row(
+  name: string,
+  note: string,
+  kind: { group: boolean; ours: boolean },
+  ...content: Child[]
+): HTMLElement {
+  const classes = ["row", kind.group && "group", kind.ours && "ours"].filter(Boolean);
   return el(
     "div",
-    { class: group ? "row group" : "row" },
-    el("div", { class: "name" }, group && el("strong", {}, name), note),
+    { class: classes.join(" ") },
+    el(
+      "div",
+      { class: "name" },
+      kind.ours && el("span", { class: "tag" }, "Rental Sync"),
+      el("strong", {}, name),
+      note,
+    ),
     el("div", { class: "lane" }, ...content),
   );
 }
@@ -347,13 +364,19 @@ function editable(owner: string, id: string, stays: Map<number, DateRange>): Chi
       const range = { start, end: addDays(start, 3) };
       const full = [...stays.values()].some((s) => s.start < range.end && range.start < s.end);
       if (full) say(`${owner}: those nights are already taken there.`);
-      else stays.set(nextId++, range);
+      else {
+        stays.set(nextId++, range);
+        world.dirty = true;
+      }
     });
     day.setAttribute("aria-label", `Book 3 nights from ${pretty(start)} on ${owner}`);
     return day;
   });
   const bars = [...stays].map(([stayId, range]) => {
-    const bar = button(span(range), `${id}-stay-${stayId}`, "stay", () => stays.delete(stayId));
+    const bar = button(span(range), `${id}-stay-${stayId}`, "stay", () => {
+      stays.delete(stayId);
+      world.dirty = true;
+    });
     bar.title = `Cancel ${span(range)}`;
     bar.setAttribute("aria-label", `Cancel the stay of ${span(range)} on ${owner}`);
     return place(bar, range);
@@ -378,21 +401,21 @@ function draw(): void {
     row(
       "Your own calendar",
       "click a day to add a stay",
-      true,
+      { group: true, ours: false },
       ...editable("your own calendar", "own", world.own),
     ),
     ...world.sites.flatMap((site) => [
       row(
         site.name,
-        "their calendar",
-        true,
+        "the site · click to book or cancel",
+        { group: true, ours: false },
         ...editable(site.name, site.id, site.bookings),
         ...site.imported.map((range) => mark(range, "imported")),
       ),
       row(
-        site.name,
-        "what we hold for them",
-        false,
+        `Holds for ${site.name.split(" ")[0]}`,
+        "changes when you sync",
+        { group: false, ours: true },
         ...emptyDays(),
         ...(world.blocks.get(site.id) ?? []).flatMap((block) => [
           ...block.ranges.map((range) => mark(range, block.echo ? "copy" : "")),
@@ -401,9 +424,9 @@ function draw(): void {
       ),
     ]),
     row(
-      "Not available",
-      "everything together",
-      true,
+      "The house",
+      "not available, all together",
+      { group: true, ours: true },
       ...emptyDays(),
       ...unavailableRanges(all, HOUSE).map((range) => mark(range, "", span(range))),
       ...conflicts
@@ -459,10 +482,33 @@ function draw(): void {
     }),
     "Book a few stays, then sync.",
   );
+  byId("next").textContent = nextStep(waiting.length, conflicts.length);
+  byId("sync").classList.toggle("pulse", world.dirty);
   void drawSites();
   if (focused) {
     document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
   }
+}
+
+/** One sentence on what to do now, so the page never leaves a visitor guessing. */
+function nextStep(waiting: number, conflicts: number): string {
+  const broken = world.sites.find((site) => site.feed !== "works");
+  if (world.dirty) {
+    return broken
+      ? `${broken.name} now sends ${FEEDS[broken.feed]}. Press Sync and watch the house: nothing it had blocked should reopen.`
+      : "You changed a calendar, but Rental Sync hasn’t read it yet. Press Sync.";
+  }
+  if (waiting > 0) {
+    return "Some nights left a feed. They stay blocked until you press “Approve release” under “Waiting for your approval”.";
+  }
+  if (conflicts > 0) return "Two sources hold the same night. See “Conflicts” below.";
+  if (broken) {
+    return `${broken.name} still sends ${FEEDS[broken.feed]}, and nothing it had blocked has reopened. Set it back to “${FEEDS.works}” under “The sites” when you’re done.`;
+  }
+  if (world.log.length === 0) {
+    return "Click a day in Harbor Stays’ or Dune & Door’s calendar to book 3 nights, then press Sync.";
+  }
+  return "All in step. Try cancelling a stay, or break a feed under “The sites”, then press Sync.";
 }
 
 function fill(id: string, items: HTMLElement[], empty: string): void {
@@ -496,11 +542,15 @@ async function drawSites(): Promise<void> {
       choose.value = site.feed;
       choose.addEventListener("change", () => {
         site.feed = choose.value as FeedState;
+        world.dirty = true;
+        draw();
       });
       const copies = el("input", { type: "checkbox", "data-key": `${site.id}-copies` });
       copies.checked = site.copies;
       copies.addEventListener("change", () => {
         site.copies = copies.checked;
+        world.dirty = true;
+        draw();
       });
       const details = el(
         "details",
@@ -549,6 +599,15 @@ byId("tries").append(
       world = newWorld();
       await start();
       byId("story").textContent = story;
+      // On a narrow screen, bring the stays into view instead of June 1.
+      requestAnimationFrame(() => {
+        const scroll = document.querySelector<HTMLElement>(".scroll");
+        const stay = scroll?.querySelector<HTMLElement>(".stay");
+        if (!scroll || !stay) return;
+        const name = scroll.querySelector<HTMLElement>(".name")?.offsetWidth ?? 0;
+        const left = stay.getBoundingClientRect().left - scroll.getBoundingClientRect().left;
+        scroll.scrollLeft += left - name - 24;
+      });
     }),
   ),
 );
@@ -561,8 +620,7 @@ byId("day").addEventListener("click", () =>
 byId("reset").addEventListener("click", () =>
   run(() => {
     world = newWorld();
-    byId("story").textContent =
-      "Click a day in any calendar to book three nights there, then sync.";
+    byId("story").textContent = "";
   }),
 );
 (document.querySelector("#tries button") as HTMLButtonElement).click();

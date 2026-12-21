@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rental Sync demo</title>
+<title>Rental Sync | Sandbox | Brian Albert</title>
+<meta name="description" content="Try Rental Sync’s calendar reconciliation on made-up booking sites: book, cancel, break a feed, and sync.">
+<meta name="robots" content="noindex,nofollow">
 <style>
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#e9f0f2, #0d1c24);
-  --sheet: light-dark(#fbfdfd, #14272f);
+  color-scheme: light;
+  --paper: light-dark(#edf5fc, #0d1c24);
+  --sheet: light-dark(#ffffff, #14272f);
   --ink: light-dark(#0f2b38, #e2edf0);
   --quiet: light-dark(#4c6671, #9bb3bc);
   --rule: light-dark(#cbd9de, #29414b);
@@ -32,7 +34,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .action:hover { border-color: var(--ink); }
 .primary { background: var(--stay); border-color: var(--stay); color: var(--on-stay); font-weight: 600; }
 .tries { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
-#story { min-height: 3em; margin-bottom: 18px; }
+#story { margin: 12px 0; }
+#story:empty { display: none; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
 #clock { font-variant-numeric: tabular-nums; }
 
@@ -43,7 +46,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row:first-child { border-top: 0; }
 .name { position: sticky; left: 0; z-index: 3; background: var(--sheet); padding: 8px 12px; border-right: 1px solid var(--rule); font-size: .9rem; line-height: 1.3; }
 .name strong { display: block; font-size: 1rem; }
-.lane { position: relative; height: 44px; display: grid; grid-template-columns: repeat(var(--days), 1fr); }
+.lane { position: relative; min-height: 44px; display: grid; grid-template-columns: repeat(var(--days), 1fr); }
 .lane.head { height: 30px; font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--quiet); }
 .day { border: 0; border-left: 1px solid var(--rule); background: none; padding: 0; min-width: 0; }
 .key > span { display: inline-flex; align-items: center; gap: 7px; }
@@ -72,25 +75,59 @@ legend { font-weight: 600; padding: 0 6px; }
 label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 select { font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--quiet); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
 pre { margin: 8px 0 0; padding: 12px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; overflow-x: auto; font-size: .8rem; line-height: 1.45; }
+a { color: #165b9c; text-underline-offset: 3px; }
+.toplinks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 18px; font-size: .9rem; }
+.demo-footer a { margin-right: 12px; }
+.toplinks a:first-child { font-weight: 650; }
+header { padding: 22px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; }
+header h1 { font-size: clamp(1.6rem, 4vw, 2.3rem); letter-spacing: -.035em; }
+.kicker { font-size: .85rem; font-weight: 650; color: #165b9c; margin: 0 0 6px; }
+.how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 18px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.how li { border: 0; padding: 12px 14px 12px 50px; position: relative; background: #f1f7fc; border-radius: 10px; font-size: .9rem; line-height: 1.4; counter-increment: step; }
+.how li::before { content: counter(step); position: absolute; left: 14px; top: 12px; width: 25px; height: 25px; border-radius: 50%; background: var(--stay); color: var(--on-stay); font-weight: 700; display: grid; place-items: center; font-size: .85rem; }
+.how strong { display: block; font-size: .95rem; }
+.tries-label { margin: 22px 0 0; font-weight: 600; }
+.tries { margin-top: 8px; }
+#next { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; margin: 0 0 14px; background: #fff8e6; border: 1px solid #f0d58f; border-radius: 10px; }
+#next::before { content: "Next"; flex: none; font-size: .72rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; background: #8a5a00; color: #fff; border-radius: 99px; padding: 2px 8px; margin-top: 2px; }
+.pulse { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--stay) 25%, transparent); } }
+.row.ours .lane:not(.head) { background: color-mix(in srgb, var(--stay) 5%, transparent); }
+.name .tag { display: inline-block; font-size: .68rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--stay); }
+.scroll-hint { display: none; font-size: .82rem; margin-bottom: 6px; }
+.demo-footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--rule); font-size: .85rem; color: var(--quiet); }
+@media (max-width: 760px) { .how { grid-template-columns: 1fr; } .scroll-hint { display: block; } }
+@media (max-width: 600px) { body { padding: 16px 12px 36px; } header { padding: 16px; } .row { grid-template-columns: 150px 1fr; } .name { font-size: .78rem; padding: 6px 8px; } .name strong { font-size: .88rem; } .action { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 button:focus-visible, select:focus-visible, input:focus-visible, .scroll:focus-visible { outline: 3px solid var(--wait); outline-offset: 2px; }
 </style>
 </head>
 <body>
+<nav class="toplinks" aria-label="Portfolio"><a href="../">← Rental Sync case study</a><a href="./">Guided demo</a><a href="https://github.com/brianalbert7/rental-sync">Source code ↗</a></nav>
 <header>
-  <h1>Two booking sites, one house, and a sync that won’t reopen a night by itself</h1>
-  <p class="quiet">This page runs the real Rental Sync library on made-up sites and stays. Nothing is sent anywhere.</p>
+  <p class="kicker">Rental Sync · free-play sandbox</p>
+  <h1>Book, cancel and break things, then sync</h1>
+  <p class="quiet">Two made-up booking sites and one house, run by the real Rental Sync library in your browser. Nothing is sent anywhere.</p>
+  <ol class="how">
+    <li><strong>Change something</strong>Click a day in a booking site’s calendar to book 3 nights, or click a stay to cancel it. You can also break a site’s feed under “The sites” below.</li>
+    <li><strong>Press Sync</strong>One hour passes, and Rental Sync reads both sites. Until then, it knows nothing about your change.</li>
+    <li><strong>See what it did</strong>Rental Sync’s rows and “The house” update. Nights that left a feed stay blocked and wait for you under “Waiting for your approval”.</li>
+  </ol>
 </header>
-<nav class="tries" id="tries" aria-label="Things to try"></nav>
-<p id="story" role="status"></p>
+<p class="tries-label">Or start from a ready-made situation:</p>
+<nav class="tries" id="tries" aria-label="Ready-made situations"></nav>
+<p id="story" class="quiet"></p>
+<p id="next" role="status"></p>
 <div class="bar">
   <button class="action primary" id="sync" type="button">Sync (one hour passes)</button>
   <button class="action" id="day" type="button">Sync for 12 hours</button>
   <button class="action" id="reset" type="button">Clear everything</button>
   <span id="clock" class="quiet"></span>
 </div>
-<section class="scroll" aria-label="Calendars for June 2027"><div class="board" id="board"></div></section>
+<p class="scroll-hint quiet">Scroll the calendar sideways to see all of June →</p>
+<section class="scroll" aria-label="Calendars for June 2027; scroll sideways to see every day"><div class="board" id="board"></div></section>
 <div class="key">
-  <span><i class="stay"></i>Stay or block</span>
+  <span><i class="stay"></i>Booked or blocked</span>
   <span><i class="stay imported"></i>Imported from us</span>
   <span><i class="stay copy"></i>Probably a copy of ours</span>
   <span><i class="stay waiting"></i>Gone from the feed, still blocked</span>
@@ -102,6 +139,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, .scroll:focus-v
   <section><h2>What happened</h2><ol id="log"></ol></section>
   <section><h2>The sites</h2><div class="sites" id="sites"></div></section>
 </div>
+<footer class="demo-footer"><p>Built from the <a href="https://github.com/brianalbert7/rental-sync">Rental Sync source</a> (MIT). ical.js 2.2.1 is under MPL-2.0: <a href="licenses.txt">license notices</a> · <a href="https://github.com/kewisch/ical.js/tree/v2.2.1">ical.js source ↗</a></p></footer>
 <script>/*BUNDLE*/</script>
 </body>
 </html>
