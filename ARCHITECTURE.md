@@ -197,7 +197,7 @@ A release that finds tables from another version stops instead of guessing, beca
 
 `service/` is a small service around the library, started in December 2026. It is planned to have an API, Postgres storage, scheduled workers, logs and metrics, and a Docker lab with a made-up booking site; [STATUS.md](STATUS.md) says how far it is. It shows what a host needs, built once, and is for synthetic calendars only. It is never published.
 
-It uses the library only through its package, as any host would, and the library never imports from it. Its API never shows a block's key or the library's release ID, since both contain the feed's event ID, which can name a guest; it shows hashes of them instead. It holds no users, emails, stays or reservations: those belong to the application that uses the library. Its own decisions are in [service/LEARNING.md](service/LEARNING.md).
+It uses the library only through its package, as any host would, and the library never imports from it. Its API never shows a block's key or the library's release ID, since both contain the feed's event ID, which can name a guest; it shows hashes of them instead. Its workers run each job through the library's `syncDue`, with every write checked against the job's lease, so the library's own retry timing applies, and a release opens only through the library's `approveRelease`. It holds no users, emails, stays or reservations: those belong to the application that uses the library. Its own decisions are in [service/LEARNING.md](service/LEARNING.md).
 
 *Cost:* every change to the library must now pass the service's tests as well.
 

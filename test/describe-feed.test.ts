@@ -30,7 +30,8 @@ it("shows nothing that is private in the feed", () => {
   const shown = JSON.stringify([first.report, second.report, second.compared]);
   expect(shown).not.toMatch(/pat|555|secret|site\.example|2027/i);
   // What is kept on this machine has dates, but no ID or text.
-  expect(JSON.stringify(second.next)).not.toMatch(/pat|555|secret|site\.example/i);
+  // (The phone number is matched whole: a random hex salt contains "555" now and then.)
+  expect(JSON.stringify(second.next)).not.toMatch(/pat|555-0100|secret|site\.example/i);
 
   expect(first.report).toMatchObject({
     status: "incomplete",

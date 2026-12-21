@@ -22,4 +22,8 @@ export const releaseId = (
   sourceId: string,
   key: string,
   { reason, since, ranges, wholeFeedVanished }: PendingRelease,
-) => `rel_${digest([sourceId, key, reason, since, ranges, wholeFeedVanished])}`;
+) =>
+  // Ranges as [start, end] pairs: Postgres keeps JSON objects with their keys
+  // in its own order, so a release read back from the database and the same
+  // release fresh from the planner would otherwise hash differently.
+  `rel_${digest([sourceId, key, reason, since, ranges.map((r) => [r.start, r.end]), wholeFeedVanished])}`;

@@ -1201,9 +1201,14 @@
                     "kind",
                     "releaseId",
                     "status",
+                    "origin",
+                    "tries",
+                    "runAfter",
                     "createdAt",
                     "startedAt",
-                    "finishedAt"
+                    "finishedAt",
+                    "outcome",
+                    "failures"
                   ],
                   "properties": {
                     "id": {
@@ -1256,6 +1261,28 @@
                         }
                       ]
                     },
+                    "origin": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["api"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["schedule"]
+                        }
+                      ],
+                      "description": "Asked for through the API, or queued by the schedule."
+                    },
+                    "tries": {
+                      "type": "integer",
+                      "description": "Times a worker took it."
+                    },
+                    "runAfter": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Not taken before this time. Later after each failed try."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -1281,6 +1308,73 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "result": {
+                              "type": "string",
+                              "examples": ["complete"]
+                            },
+                            "changes": {
+                              "type": "integer"
+                            },
+                            "awaitingApproval": {
+                              "type": "integer"
+                            },
+                            "failure": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "examples": ["timeout"]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "released": {
+                              "type": "boolean",
+                              "description": "Approvals only: whether the nights were opened. False if the release had changed or the calendar could not be read completely."
+                            },
+                            "skipped": {
+                              "type": "string",
+                              "examples": ["disabled"]
+                            },
+                            "replaced": {
+                              "type": "boolean",
+                              "description": "A newer request of the same kind did the work."
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "What the work found, once done. A calendar that could not be read is a result, not a failed job."
+                    },
+                    "failures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["try", "at", "code"],
+                        "properties": {
+                          "try": {
+                            "type": "integer"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "code": {
+                            "type": "string",
+                            "examples": ["lease-expired"]
+                          }
+                        }
+                      },
+                      "description": "Tries that failed for the service's own reasons, such as a worker that stopped. Codes only."
                     }
                   },
                   "description": "A request to read a source, or to apply one approved release."
@@ -1391,9 +1485,14 @@
                     "kind",
                     "releaseId",
                     "status",
+                    "origin",
+                    "tries",
+                    "runAfter",
                     "createdAt",
                     "startedAt",
-                    "finishedAt"
+                    "finishedAt",
+                    "outcome",
+                    "failures"
                   ],
                   "properties": {
                     "id": {
@@ -1446,6 +1545,28 @@
                         }
                       ]
                     },
+                    "origin": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["api"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["schedule"]
+                        }
+                      ],
+                      "description": "Asked for through the API, or queued by the schedule."
+                    },
+                    "tries": {
+                      "type": "integer",
+                      "description": "Times a worker took it."
+                    },
+                    "runAfter": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Not taken before this time. Later after each failed try."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -1471,6 +1592,73 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "result": {
+                              "type": "string",
+                              "examples": ["complete"]
+                            },
+                            "changes": {
+                              "type": "integer"
+                            },
+                            "awaitingApproval": {
+                              "type": "integer"
+                            },
+                            "failure": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "examples": ["timeout"]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "released": {
+                              "type": "boolean",
+                              "description": "Approvals only: whether the nights were opened. False if the release had changed or the calendar could not be read completely."
+                            },
+                            "skipped": {
+                              "type": "string",
+                              "examples": ["disabled"]
+                            },
+                            "replaced": {
+                              "type": "boolean",
+                              "description": "A newer request of the same kind did the work."
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "What the work found, once done. A calendar that could not be read is a result, not a failed job."
+                    },
+                    "failures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["try", "at", "code"],
+                        "properties": {
+                          "try": {
+                            "type": "integer"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "code": {
+                            "type": "string",
+                            "examples": ["lease-expired"]
+                          }
+                        }
+                      },
+                      "description": "Tries that failed for the service's own reasons, such as a worker that stopped. Codes only."
                     }
                   },
                   "description": "A request to read a source, or to apply one approved release."
@@ -1620,9 +1808,14 @@
                           "kind",
                           "releaseId",
                           "status",
+                          "origin",
+                          "tries",
+                          "runAfter",
                           "createdAt",
                           "startedAt",
-                          "finishedAt"
+                          "finishedAt",
+                          "outcome",
+                          "failures"
                         ],
                         "properties": {
                           "id": {
@@ -1675,6 +1868,28 @@
                               }
                             ]
                           },
+                          "origin": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["api"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["schedule"]
+                              }
+                            ],
+                            "description": "Asked for through the API, or queued by the schedule."
+                          },
+                          "tries": {
+                            "type": "integer",
+                            "description": "Times a worker took it."
+                          },
+                          "runAfter": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Not taken before this time. Later after each failed try."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -1700,6 +1915,73 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "outcome": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "examples": ["complete"]
+                                  },
+                                  "changes": {
+                                    "type": "integer"
+                                  },
+                                  "awaitingApproval": {
+                                    "type": "integer"
+                                  },
+                                  "failure": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "examples": ["timeout"]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "released": {
+                                    "type": "boolean",
+                                    "description": "Approvals only: whether the nights were opened. False if the release had changed or the calendar could not be read completely."
+                                  },
+                                  "skipped": {
+                                    "type": "string",
+                                    "examples": ["disabled"]
+                                  },
+                                  "replaced": {
+                                    "type": "boolean",
+                                    "description": "A newer request of the same kind did the work."
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "What the work found, once done. A calendar that could not be read is a result, not a failed job."
+                          },
+                          "failures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["try", "at", "code"],
+                              "properties": {
+                                "try": {
+                                  "type": "integer"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "examples": ["lease-expired"]
+                                }
+                              }
+                            },
+                            "description": "Tries that failed for the service's own reasons, such as a worker that stopped. Codes only."
                           }
                         },
                         "description": "A request to read a source, or to apply one approved release."
@@ -1781,9 +2063,14 @@
                     "kind",
                     "releaseId",
                     "status",
+                    "origin",
+                    "tries",
+                    "runAfter",
                     "createdAt",
                     "startedAt",
-                    "finishedAt"
+                    "finishedAt",
+                    "outcome",
+                    "failures"
                   ],
                   "properties": {
                     "id": {
@@ -1836,6 +2123,28 @@
                         }
                       ]
                     },
+                    "origin": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["api"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["schedule"]
+                        }
+                      ],
+                      "description": "Asked for through the API, or queued by the schedule."
+                    },
+                    "tries": {
+                      "type": "integer",
+                      "description": "Times a worker took it."
+                    },
+                    "runAfter": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Not taken before this time. Later after each failed try."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -1861,6 +2170,73 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "result": {
+                              "type": "string",
+                              "examples": ["complete"]
+                            },
+                            "changes": {
+                              "type": "integer"
+                            },
+                            "awaitingApproval": {
+                              "type": "integer"
+                            },
+                            "failure": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "examples": ["timeout"]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "released": {
+                              "type": "boolean",
+                              "description": "Approvals only: whether the nights were opened. False if the release had changed or the calendar could not be read completely."
+                            },
+                            "skipped": {
+                              "type": "string",
+                              "examples": ["disabled"]
+                            },
+                            "replaced": {
+                              "type": "boolean",
+                              "description": "A newer request of the same kind did the work."
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "What the work found, once done. A calendar that could not be read is a result, not a failed job."
+                    },
+                    "failures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["try", "at", "code"],
+                        "properties": {
+                          "try": {
+                            "type": "integer"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "code": {
+                            "type": "string",
+                            "examples": ["lease-expired"]
+                          }
+                        }
+                      },
+                      "description": "Tries that failed for the service's own reasons, such as a worker that stopped. Codes only."
                     }
                   },
                   "description": "A request to read a source, or to apply one approved release."

@@ -2,14 +2,14 @@
 
 How the service is built and why, what it costs, what can go wrong, and the ideas an interviewer may ask about. It grows with each milestone. The library's own decisions are in [ARCHITECTURE.md](../ARCHITECTURE.md); this guide refers to them by number.
 
-**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API.**
+**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue.**
 
 ## 1. The shape
 
 ```
              ┌──────────────── service/ ────────────────┐
  HTTP ─────► │ API process ──┐                          │
-             │               ├──► Postgres (milestone 1)│
+             │               ├──► Postgres              │
  timer ────► │ worker process┘                          │
              │        │ uses, through its npm package   │
              └────────┼─────────────────────────────────┘
@@ -220,7 +220,86 @@ The service logs JSON lines (pino, Fastify's logger), one per request: method, t
 
 `unavailable` lists the nights any source holds, waiting releases included, because a night waiting for release is still closed. Nights not listed are free only as far as these calendars know: a source may be stale, partly unreadable or never read. So every answer carries each source's freshness and `allCurrent`. A source is *stale* after three missed reads, and never sooner than 6 hours, because sites only refresh their feeds every few hours. The API never promises that a night is free, only what the calendars said and how recently.
 
-## 5. Failure scenarios
+## 5. Milestone 3: workers and the job queue
+
+### One queue, in Postgres
+
+```
+ API: "sync now", "approve" ──► sync_requests ◄── schedule: sources that are due
+                                     │  claim: for update skip locked, lease
+                     ┌───────────────┼───────────────┐
+                  worker          worker          worker      (any number, any machine)
+                     │ library: read, plan, save, record — each write checks the lease
+                     ▼
+                 blocks, attempts, sync_sources
+```
+
+The jobs are the `sync_requests` rows the API already wrote. Workers take them with `select … for update skip locked`: each worker locks the row it takes and skips rows others have locked, so two workers never take one job and never wait for each other. There is no Redis, no Kafka and no separate scheduler. A few thousand calendars, each read every hour or so, is a handful of rows a minute, and keeping the jobs in the same database as their results means a job and its outcome can be saved in one transaction.
+
+**Interview angle: when is a database a good enough queue?** When the volume is modest, the jobs must commit with the data they change, and you would rather run one system than two. It stops being enough at many thousands of jobs a second, or when jobs need fan-out to many consumers.
+
+### The schedule
+
+No cron is needed. Every worker, each time it looks for work, queues a sync for each enabled source that is due. "Due" is the library's own rule: the source's `nextAttemptAt`, which the library sets after every attempt. A unique index on waiting syncs means two workers doing this at once queue each source once. A source whose sync failed for good waits its normal interval before the schedule tries it again, so a broken source is not retried in a tight loop. A shorter interval takes effect after the next read, which is when the library sets the next time.
+
+A worker looks for work every 2 seconds when idle, and at once when it finishes a job. Postgres `LISTEN/NOTIFY` could wake it sooner; polling is simpler, and 2 seconds is nothing next to calendars that change every few hours.
+
+### Leases and fencing tokens
+
+A worker that takes a job gets a **lease**: a random token, and a time it runs out (60 seconds), which the worker renews every 20 seconds while it works. If the worker dies, the renewals stop, the lease runs out, and any worker takes the job back.
+
+That alone is not enough. A worker can also *stall*: a long garbage collection, a laptop lid, a network partition. Its lease runs out and another worker takes the job, and then the first one wakes up, unaware, holding an old copy of the calendar. So every write a worker makes, saving blocks and recording the attempt, starts by locking the job row and checking that the lease token is still its own, in the same transaction as the write. The token is a **fencing token**: a stalled worker's writes are refused, however late they arrive. A test makes exactly this happen: the stalled worker wakes first with an old copy, and the test checks that its save is refused and the newer read wins. Removing the check makes that test fail.
+
+The library's revision check (`commit … where revision = $loaded`) catches the other order: if the newer worker saves first, the stalled one's revision is out of date.
+
+### One source at a time, and isolation
+
+A partial unique index allows one running job per source. So two workers never read the same calendar at once, and a scheduled sync never races an approval of the same source.
+
+The unit of work, and of failure, is **one source**. A job reads one calendar and writes only that source's blocks and history. A calendar that hangs holds one slot of one worker, and that read is cancelled when the lease is lost or the worker stops. An exception in one job, even a bug, ends that job alone. Properties share nothing at all: they meet only when availability is read. A test runs a hanging source, a failing one and a broken one next to healthy sources of two properties, and the healthy ones finish.
+
+### Two kinds of failure, two kinds of retry
+
+| Failure | Example | What happens |
+|---|---|---|
+| **The calendar's** | Timeout, an HTTP 503, an error page, a cut-off file | A normal result: recorded as an attempt, the job is done. The library's backoff sets the next attempt: about a minute, then twice as long each time, with jitter, up to the source's interval |
+| **The service's** | The database dropped the connection, a bug, the worker died | The job is tried again: 5 s, 10 s, 20 s… up to 15 minutes, with jitter between half and all of each wait, 5 tries in all, then `failed`. Each failed try is kept in `failures`, as a code |
+
+Keeping them apart matters. A calendar that is down is not a broken job, and retrying it as one would hammer a site that asked us to wait. A broken job is not news about the calendar, and must not make it look stale or fresh.
+
+**Jitter** spreads retries out. Without it, a hundred jobs that failed together, because the database restarted say, all come back at the same moment and fail together again.
+
+A link that cannot be decrypted fails at once: no retry will fix a missing key.
+
+### Approving a release, safely
+
+An approval job reads the calendar again, as a sync does, and passes the library one predicate: approve this release only if it is the one the person saw. The ID they approved is a hash of the stored release: the block, the reason, the nights and since when they wait. The release the planner proposes now may be smaller, because nights pass, day by day. So the worker compares the proposal with the release stored when the job began: same ID, same reason, same start, same warning, and no night that was not in it. If the guest came back or the dates moved, nothing matches and nothing opens. The library itself refuses every release when the calendar was not read completely.
+
+The job's outcome says `released: true` or `false`. The `true` is written in the same transaction that opens the nights, so a job that fails afterwards, and is tried again with nothing left to approve, still reports what it did.
+
+**A bug the tests found.** Postgres stores JSON objects with their keys in its own order, `end` before `start`. The API hashed ranges read back from the database; the worker hashed the planner's fresh ones. So the same release had two IDs, and approvals never matched. Ranges are now hashed as `[start, end]` pairs. (So an approval queued with an ID from milestone 2 reports `released: false`: read the release again for its new ID.)
+
+**A bug the review found.** The worker first compared the proposal's own hash with the approved ID. Once the first night of a release had passed, the proposal no longer had it, its hash differed, and the release could never be approved. It failed safe, opening nothing, but it failed. A test now approves on the third night of a cancelled stay.
+
+### Why no failure can open a night
+
+| What fails | Why nothing opens |
+|---|---|
+| The network, the site, the file | The library treats any read it cannot fully trust as "release nothing" |
+| The database, during a save | The save is one transaction: it rolls back whole. The job is retried, and checks the calendar again |
+| The worker dies | Nothing after its last commit happened. The job is taken again and starts from the calendar |
+| A worker stalls and wakes up late | Its lease token no longer matches: every write is refused |
+| The source is removed during a sync | The save locks the source `for share`, and the source must hold no nights to be removed; the job goes with it. Both lock the source before the job, so they cannot deadlock |
+| An approval for nights that changed | It no longer matches any proposal |
+| A worker loses its approval job, then wakes with a calendar that would open it | Its save is refused: the lease is no longer its own |
+
+Each row is a test, and the crash rows also run against the built worker process, stopped with `kill -9`.
+
+### Stopping a worker
+
+On SIGTERM a worker stops taking jobs and waits for those running. Any still running after `SHUTDOWN_TIMEOUT_MS` are cancelled and **given back untouched**: back to `queued`, the try not counted, nothing recorded. If a newer request of the same kind is already waiting, the job is marked `done` with `replaced: true`, since the newer one will do its work. (A newer request that arrives in the very moment the job is given back trips the unique index on waiting jobs; the worker then looks again, and hands over.) The limit counts from the signal, housekeeping included; after it, a worker waits two more seconds at most for cancelled jobs to give their work back.
+
+## 6. Failure scenarios
 
 | What happens | What the service does | Tested |
 |---|---|---|
@@ -257,6 +336,19 @@ The service logs JSON lines (pino, Fastify's logger), one per request: method, t
 | A source is removed and added again | It starts as never read, with no history | yes |
 | A wrong type in a body, such as `null` for `enabled` | 400, nothing changes | yes |
 | A cursor that was tampered with | 400 `invalid-cursor`, never a 500 | yes |
+| A calendar times out again and again | Recorded each time; the next read waits longer each time, with jitter; every night stays | yes, 4 in a row |
+| A job fails for the service's own reasons | Tried again with backoff, up to 5 tries, then `failed`, each try's code kept | yes |
+| A worker is killed (`kill -9`) in the middle of a read | Nothing changed; when its lease runs out, another worker takes the job | yes, with the built process |
+| A worker stalls past its lease, then wakes up with an old calendar | Its save is refused: the lease token is no longer its own | yes |
+| A worker is stopped (SIGTERM) in the middle of a read | The job goes back to the queue untouched; exit 0 | yes, with the built process |
+| The database fails in the middle of saving an approved release | Rolled back whole; the retry reads again, then opens it | yes |
+| A source is removed while its calendar is read | Nothing is saved for it; no block is left behind | yes |
+| Thirty sources, four workers, each with its own connections | Each source read exactly once | yes |
+| One calendar hangs, another fails, a third breaks the code | The other sources and properties are synced regardless | yes |
+| A newer request arrives in the very moment a job is given back | The job hands over to it, and does not stay taken | yes |
+| A source is removed just as a worker saves for it | No deadlock: both lock the source first | yes |
+| Recording fails after an approved release was saved | The retry still reports `released: true` | yes |
+| Too many test files at once | Was Postgres error 53300, too many connections; the tests now run four files at a time | yes |
 
 ## Ready for a cloud
 
@@ -271,7 +363,7 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 
 A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their costs.
 
-## 6. Questions to practise
+## 7. Questions to practise
 
 1. Why should `/healthz` not check the database? What should?
 2. What happens to in-flight requests during a rolling deploy, and how does a service avoid dropping them?
@@ -298,3 +390,9 @@ A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their
 23. What should an error response never contain, and why?
 24. What goes wrong when a cursor holds a time with less precision than the database?
 25. Why is a plain hash of a secret-bearing body not enough to store?
+26. How does `for update skip locked` let many workers share a queue? What does `skip locked` give up?
+27. What is a lease, and why is a lease alone not enough? What is a fencing token?
+28. Why should a feed being down and a worker crashing be retried differently?
+29. What is jitter for? What happens without it after a database restart?
+30. When is a database a good enough queue, and when would you reach for something else?
+31. How would you prove that a crash can never open a blocked night?

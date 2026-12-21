@@ -247,9 +247,53 @@ export const SyncRequest = Type.Object(
       Type.Literal("done"),
       Type.Literal("failed"),
     ]),
+    origin: Type.Union([Type.Literal("api"), Type.Literal("schedule")], {
+      description: "Asked for through the API, or queued by the schedule.",
+    }),
+    tries: Type.Integer({ description: "Times a worker took it." }),
+    runAfter: Type.String({
+      format: "date-time",
+      description: "Not taken before this time. Later after each failed try.",
+    }),
     createdAt: Type.String({ format: "date-time" }),
     startedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),
     finishedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),
+    outcome: Type.Union(
+      [
+        Type.Object({
+          result: Type.Optional(Type.String({ examples: ["complete"] })),
+          changes: Type.Optional(Type.Integer()),
+          awaitingApproval: Type.Optional(Type.Integer()),
+          failure: Type.Optional(Type.Union([Type.String({ examples: ["timeout"] }), Type.Null()])),
+          released: Type.Optional(
+            Type.Boolean({
+              description:
+                "Approvals only: whether the nights were opened. False if the release had changed or the calendar could not be read completely.",
+            }),
+          ),
+          skipped: Type.Optional(Type.String({ examples: ["disabled"] })),
+          replaced: Type.Optional(
+            Type.Boolean({ description: "A newer request of the same kind did the work." }),
+          ),
+        }),
+        Type.Null(),
+      ],
+      {
+        description:
+          "What the work found, once done. A calendar that could not be read is a result, not a failed job.",
+      },
+    ),
+    failures: Type.Array(
+      Type.Object({
+        try: Type.Integer(),
+        at: Type.String({ format: "date-time" }),
+        code: Type.String({ examples: ["lease-expired"] }),
+      }),
+      {
+        description:
+          "Tries that failed for the service's own reasons, such as a worker that stopped. Codes only.",
+      },
+    ),
   },
   { description: "A request to read a source, or to apply one approved release." },
 );

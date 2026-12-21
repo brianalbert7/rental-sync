@@ -47,33 +47,7 @@ export class PostgresStore implements BlockStore, HistoryStore {
   }
 
   async commit(plan: SyncPlan, revision: string): Promise<boolean> {
-    // Revisions come from `load`. Anything else cannot be current.
-    if (!/^\d{1,18}$/.test(revision)) return false;
-    const { sourceId } = plan;
-    return this.#transaction("begin", async (db) => {
-      await addSource(db, sourceId);
-      const moved = await db.query(
-        `update sync_sources set revision = revision + 1
-         where source_id = $1 and revision = $2::bigint`,
-        [sourceId, revision],
-      );
-      if (moved.rowCount !== 1) return false;
-      for (const { key, after } of plan.changes) {
-        if (after) {
-          await db.query(
-            `insert into blocks (source_id, key, ranges, pending_release, echo)
-             values ($1, $2, $3, $4, $5)
-             on conflict (source_id, key) do update
-             set ranges = excluded.ranges, pending_release = excluded.pending_release,
-               echo = excluded.echo`,
-            [sourceId, key, json(after.ranges), json(after.pendingRelease), json(after.echo)],
-          );
-        } else {
-          await db.query("delete from blocks where source_id = $1 and key = $2", [sourceId, key]);
-        }
-      }
-      return true;
-    });
+    return this.#transaction("begin", (db) => commitBlocks(db, plan, revision));
   }
 
   async state(sourceId: string): Promise<SourceState | null> {
@@ -85,23 +59,7 @@ export class PostgresStore implements BlockStore, HistoryStore {
   }
 
   async record(attempt: Attempt): Promise<void> {
-    const { sourceId } = attempt;
-    await this.#transaction("begin", async (db) => {
-      await addSource(db, sourceId);
-      const { rows } = await db.query<{ state: SourceState | null }>(
-        "select state from sync_sources where source_id = $1 for update",
-        [sourceId],
-      );
-      const state = nextState(rows[0]?.state ?? null, attempt);
-      await db.query("update sync_sources set state = $2 where source_id = $1", [
-        sourceId,
-        json(state),
-      ]);
-      await db.query("insert into attempts (source_id, attempt) values ($1, $2)", [
-        sourceId,
-        json(attempt),
-      ]);
-    });
+    await this.#transaction("begin", (db) => recordAttempt(db, attempt));
   }
 
   async recent(sourceId: string, limit: number): Promise<readonly Attempt[]> {
@@ -137,7 +95,7 @@ export class PostgresStore implements BlockStore, HistoryStore {
 }
 
 /** Creates the row the revision lives on. Waits if another transaction is creating it. */
-async function addSource(db: PoolClient, sourceId: string) {
+async function addSource(db: Queryable, sourceId: string) {
   await db.query("insert into sync_sources (source_id) values ($1) on conflict do nothing", [
     sourceId,
   ]);
@@ -182,4 +140,60 @@ export async function readBlocks(db: Queryable, sourceId: string): Promise<Store
       echo: row.echo,
     })),
   };
+}
+
+/**
+ * Saves a plan if the revision is still `revision`, on a connection inside the
+ * caller's transaction, so other checks can share it: a worker checks its
+ * lease in the same transaction, and nothing is saved if it lost it.
+ */
+export async function commitBlocks(
+  db: Queryable,
+  plan: SyncPlan,
+  revision: string,
+): Promise<boolean> {
+  // Revisions come from `load`. Anything else cannot be current.
+  if (!/^\d{1,18}$/.test(revision)) return false;
+  const { sourceId } = plan;
+  await addSource(db, sourceId);
+  const moved = await db.query(
+    `update sync_sources set revision = revision + 1
+     where source_id = $1 and revision = $2::bigint`,
+    [sourceId, revision],
+  );
+  if (moved.rowCount !== 1) return false;
+  for (const { key, after } of plan.changes) {
+    if (after) {
+      await db.query(
+        `insert into blocks (source_id, key, ranges, pending_release, echo)
+         values ($1, $2, $3, $4, $5)
+         on conflict (source_id, key) do update
+         set ranges = excluded.ranges, pending_release = excluded.pending_release,
+           echo = excluded.echo`,
+        [sourceId, key, json(after.ranges), json(after.pendingRelease), json(after.echo)],
+      );
+    } else {
+      await db.query("delete from blocks where source_id = $1 and key = $2", [sourceId, key]);
+    }
+  }
+  return true;
+}
+
+/** Keeps an attempt and moves the source's state on, inside the caller's transaction. */
+export async function recordAttempt(db: Queryable, attempt: Attempt): Promise<void> {
+  const { sourceId } = attempt;
+  await addSource(db, sourceId);
+  const { rows } = await db.query<{ state: SourceState | null }>(
+    "select state from sync_sources where source_id = $1 for update",
+    [sourceId],
+  );
+  const state = nextState(rows[0]?.state ?? null, attempt);
+  await db.query("update sync_sources set state = $2 where source_id = $1", [
+    sourceId,
+    json(state),
+  ]);
+  await db.query("insert into attempts (source_id, attempt) values ($1, $2)", [
+    sourceId,
+    json(attempt),
+  ]);
 }

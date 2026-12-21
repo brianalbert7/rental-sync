@@ -10,13 +10,28 @@ export class QueueBusy extends Error {
   override readonly name = "QueueBusy";
 }
 
+/** What a finished job found. Counts and codes only. */
+export interface JobOutcome {
+  readonly result?: string;
+  readonly changes?: number;
+  readonly awaitingApproval?: number;
+  readonly failure?: string | null;
+  readonly released?: boolean;
+  readonly skipped?: string;
+  readonly replaced?: boolean;
+}
+
 export interface SyncRequest {
   readonly id: string;
   readonly sourceId: string;
   readonly kind: "sync" | "approve";
   readonly releaseId: string | null;
   readonly status: "queued" | "running" | "done" | "failed";
-  readonly outcome: unknown;
+  readonly origin: "api" | "schedule";
+  readonly tries: number;
+  readonly runAfter: string;
+  readonly outcome: JobOutcome | null;
+  readonly failures: { try: number; at: string; code: string }[];
   readonly createdAt: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
@@ -33,14 +48,19 @@ interface Row {
   kind: SyncRequest["kind"];
   release_id: string | null;
   status: SyncRequest["status"];
-  outcome: unknown;
+  origin: SyncRequest["origin"];
+  tries: number;
+  run_after: Date;
+  outcome: SyncRequest["outcome"];
+  failures: SyncRequest["failures"];
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
   position: string;
 }
 
-const COLUMNS = `id, source_id, kind, release_id, status, outcome, created_at, started_at,
+const COLUMNS = `id, source_id, kind, release_id, status, origin, tries, run_after, outcome, failures,
+  created_at, started_at,
   finished_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as position`;
 
 const toRequest = (row: Row): SyncRequest => ({
@@ -49,7 +69,11 @@ const toRequest = (row: Row): SyncRequest => ({
   kind: row.kind,
   releaseId: row.release_id,
   status: row.status,
+  origin: row.origin,
+  tries: row.tries,
+  runAfter: row.run_after.toISOString(),
   outcome: row.outcome,
+  failures: row.failures,
   createdAt: row.created_at.toISOString(),
   startedAt: row.started_at?.toISOString() ?? null,
   finishedAt: row.finished_at?.toISOString() ?? null,

@@ -28,7 +28,7 @@ describe("npm run migrate", () => {
     const { url } = await freshDatabase();
     expect(await command("migrate", { DATABASE_URL: url })).toEqual({
       code: 0,
-      output: "Applied 0001_initial.sql, 0002_api.sql.",
+      output: "Applied 0001_initial.sql, 0002_api.sql, 0003_jobs.sql.",
     });
     expect(await command("migrate", { DATABASE_URL: url })).toEqual({
       code: 0,

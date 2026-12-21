@@ -17,7 +17,8 @@
     "migrate": "node dist/migrate.js",
     "reencrypt": "node dist/reencrypt.js",
     "token": "node dist/token.js",
-    "openapi": "npm run build && node dist/openapi.js"
+    "openapi": "npm run build && node dist/openapi.js",
+    "worker": "node dist/worker.js"
   },
   "dependencies": {
     "@fastify/swagger": "9.10.0",

@@ -32,6 +32,21 @@ export function loadConfig(env: Env): Config {
   };
 }
 
+export interface WorkerConfig {
+  /** Jobs at once in one worker process. */
+  readonly concurrency: number;
+  readonly shutdownMs: number;
+  readonly logLevel: LogLevel;
+}
+
+export function loadWorkerConfig(env: Env): WorkerConfig {
+  return {
+    concurrency: whole(env, "WORKER_CONCURRENCY", 4, 1, 64),
+    shutdownMs: whole(env, "SHUTDOWN_TIMEOUT_MS", 10_000, 1, 120_000),
+    logLevel: level(env.LOG_LEVEL),
+  };
+}
+
 function level(value: string | undefined): LogLevel {
   if (value === undefined) return "info";
   const found = LEVELS.find((name) => name === value);

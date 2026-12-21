@@ -2,7 +2,7 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 2 of 8.** It has a REST API with token authentication, interactive documentation at `/docs`, Postgres storage with migrations, and encrypted calendar links. It does not read calendars yet: "sync now" and approvals are queued for the worker that milestone 3 adds. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+> **Status: milestone 3 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, Postgres storage with migrations, and encrypted calendar links. Do not give it real calendar links: it is built and tested for synthetic calendars only.
 
 ## What it will be
 
@@ -35,6 +35,7 @@ npm run build
 npm run token                  # prints a token, once, and its hash
 DATABASE_URL=… npm run migrate
 DATABASE_URL=… LINK_KEYS=… API_TOKEN_HASHES=… npm start
+DATABASE_URL=… LINK_KEYS=… npm run worker     # as many as you like, anywhere
 ```
 
 Then open http://127.0.0.1:3000/docs, choose **Authorize**, paste the token, and try the routes. Every call to `/v1` needs `Authorization: Bearer <token>`.
@@ -47,6 +48,7 @@ Then open http://127.0.0.1:3000/docs, choose **Authorize**, paste the token, and
 | `DATABASE_URL` | | `postgres://…`. Required. Never printed |
 | `LINK_KEYS` | | Keys for calendar links: `1:<base64>,2:<base64>`, each 32 bytes from `openssl rand -base64 32`. New links use the highest version. Required. Never printed |
 | `API_TOKEN_HASHES` | | SHA-256 hashes of the API tokens, in hex, separated by commas. Required. Several allow a token to be replaced without downtime |
+| `WORKER_CONCURRENCY` | `4` | Calendars one worker process reads at once |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`. Logs are JSON lines on standard output |
 
 A bad value stops the process at once with a message that names the variable, never its value.
@@ -55,6 +57,7 @@ A bad value stops the process at once with a message that names the variable, ne
 |---|---|
 | `npm run migrate` | Applies the migrations in `migrations/` that the database has not had, each in its own transaction. Run it once per release, before starting the new version |
 | `npm run reencrypt` | After a new key is added to `LINK_KEYS`, encrypts every link with it. Then the old key can be removed |
+| `npm run worker` | Reads calendars that are due, and carries out "sync now" and approvals. Several may run at once: they share the work through the database and never take the same job. Stops cleanly on SIGTERM |
 | `npm run token` | Makes an API token. The token goes to the client; its hash goes into `API_TOKEN_HASHES` |
 | `npm run openapi` | Writes [openapi.json](openapi.json) from the routes. A test fails if the committed file differs |
 

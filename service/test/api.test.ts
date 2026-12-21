@@ -477,9 +477,14 @@ describe("sync requests", () => {
       kind: "sync",
       releaseId: null,
       status: "queued",
+      origin: "api",
+      tries: 0,
+      runAfter: expect.any(String),
       createdAt: expect.any(String),
       startedAt: null,
       finishedAt: null,
+      outcome: null,
+      failures: [],
     });
     expect(first.headers.location).toBe(`/v1/sync-requests/${request.id}`);
     const second = await api.call("POST", `${AIRBNB}/sync-requests`);
@@ -487,7 +492,10 @@ describe("sync requests", () => {
     expect((await api.call("GET", `/v1/sync-requests/${request.id}`)).json()).toEqual(request);
 
     // Once a worker takes it, asking again queues a new one.
-    await api.pool.query("update sync_requests set status = 'running'");
+    await api.pool.query(
+      `update sync_requests set status = 'running', lease_token = gen_random_uuid(),
+         lease_until = now() + interval '1 minute'`,
+    );
     const third = await api.call("POST", `${AIRBNB}/sync-requests`);
     expect(third.json().id).not.toBe(request.id);
   });
