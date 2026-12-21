@@ -193,6 +193,14 @@ A release that finds tables from another version stops instead of guessing, beca
 - **`private: true`** in `package.json` makes an accidental `npm publish` fail. It goes just before the first release.
 - **`skipLibCheck`** is on because ical.js ships types that do not compile under strict settings. They do not reach this package's public types; `check:package` checks those without it.
 
+### 23. The service is a reference host
+
+`service/` is a small service around the library, started in December 2026. It is planned to have an API, Postgres storage, scheduled workers, logs and metrics, and a Docker lab with a made-up booking site; [STATUS.md](STATUS.md) says how far it is. It shows what a host needs, built once, and is for synthetic calendars only. It is never published.
+
+It uses the library only through its package, as any host would, and the library never imports from it. It holds no users, emails, stays or reservations: those belong to the application that uses the library. Its own decisions are in [service/LEARNING.md](service/LEARNING.md).
+
+*Cost:* every change to the library must now pass the service's tests as well.
+
 ## Fitting it into an application
 
 The host provides a `BlockStore` and `HistoryStore` over its own database, an approval policy, and something that calls `syncDue`. `src/node/sqlite.ts` is the example to follow; run the cases in `test/stores.test.ts` against a new store. It must also:

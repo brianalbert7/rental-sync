@@ -22,6 +22,7 @@
 | Stays copied by hand between sites | Tested: each copy stays its own block. Linking them is not built |
 | Release workflow, API and privacy checks | The checks run in CI. The release workflow is rehearsed locally, never run on GitHub |
 | Interactive demo | Done: `npm run demo` |
+| Reference service (`service/`) | Started: a skeleton that starts, answers `/healthz` and stops cleanly. No storage or API yet |
 
 ## Known limits
 
