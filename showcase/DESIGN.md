@@ -111,4 +111,4 @@ The typical sync is written out in the page, in full (about ten lines), so it ca
 
 ## Running it
 
-`npm run showcase` builds `showcase/dist/index.html` and serves it at http://localhost:4173. For the portfolio, that one file replaces `projects/rental-sync/demo/index.html`; `advanced.html` (the sandbox) and `licenses.txt` stay as they are, and the page links to both.
+`npm run showcase` builds `showcase/dist/index.html` and serves it at http://localhost:4173. For the portfolio, that one file is `projects/rental-sync/demo/index.html`, next to `licenses.txt`. The free-play sandbox (`demo/`, `npm run demo`) is no longer published there: visitors found it confusing, so it stays in the repository for engineers. The old `advanced.html` address forwards to the guided demo.

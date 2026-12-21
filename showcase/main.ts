@@ -1700,7 +1700,6 @@ function finale(scroll: boolean): void {
         { class: "btn ghost", href: "https://github.com/brianalbert7/rental-sync" },
         "Source on GitHub ↗",
       ),
-      el("a", { class: "btn ghost", href: "advanced.html" }, "Open the free-play sandbox"),
     ),
     el(
       "footer",
