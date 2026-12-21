@@ -11,7 +11,11 @@ export interface Config {
   readonly port: number;
   /** How long a stop may take before the process gives up and exits with an error. */
   readonly shutdownMs: number;
+  readonly logLevel: LogLevel;
 }
+
+const LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"] as const;
+export type LogLevel = (typeof LEVELS)[number];
 
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
@@ -24,7 +28,15 @@ export function loadConfig(env: Env): Config {
     host: text(env, "HOST", "127.0.0.1"),
     port: whole(env, "PORT", 3000, 1, 65_535),
     shutdownMs: whole(env, "SHUTDOWN_TIMEOUT_MS", 10_000, 1, 120_000),
+    logLevel: level(env.LOG_LEVEL),
   };
+}
+
+function level(value: string | undefined): LogLevel {
+  if (value === undefined) return "info";
+  const found = LEVELS.find((name) => name === value);
+  if (!found) throw new ConfigError(`LOG_LEVEL must be one of ${LEVELS.join(", ")}.`);
+  return found;
 }
 
 function text(env: Env, name: string, fallback: string): string {

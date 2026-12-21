@@ -29,11 +29,18 @@ describe("sources", () => {
   it("stores a link only encrypted, and gives it back only to whoever has the key", async () => {
     const { pool } = await migrated();
     const keys = keyring([1, randomBytes(32)]);
-    expect(await addSource(pool, keys, { id: "beach/airbnb", timeZone: NY, link: LINK })).toEqual({
+    const added = await addSource(pool, keys, { id: "beach/airbnb", timeZone: NY, link: LINK });
+    expect(added).toEqual({
       id: "beach/airbnb",
+      propertyId: "beach",
       timeZone: NY,
+      everyMinutes: 60,
+      enabled: true,
       linkKeyVersion: 1,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
     });
+    expect(await getSource(pool, "beach/airbnb")).toEqual(added);
     expect(await readLink(pool, keys, "beach/airbnb")).toBe(LINK);
     expect(await getSource(pool, "beach/airbnb")).not.toHaveProperty("link");
     await expect(readLink(pool, keyring([1, randomBytes(32)]), "beach/airbnb")).rejects.toThrow(

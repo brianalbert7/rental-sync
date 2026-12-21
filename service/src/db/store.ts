@@ -25,6 +25,7 @@ import {
   type SyncPlan,
 } from "rental-sync";
 import { assertSchemaCurrent } from "./migrations.js";
+import type { Queryable } from "./queryable.js";
 
 export class PostgresStore implements BlockStore, HistoryStore {
   readonly #pool: Pool;
@@ -40,34 +41,9 @@ export class PostgresStore implements BlockStore, HistoryStore {
   }
 
   async load(sourceId: string): Promise<StoredBlocks> {
-    return this.#transaction("begin isolation level repeatable read read only", async (db) => {
-      const source = await db.query<{ revision: string }>(
-        "select revision from sync_sources where source_id = $1",
-        [sourceId],
-      );
-      const { rows } = await db.query<{
-        key: string;
-        ranges: ExternalBlock["ranges"];
-        pending_release: ExternalBlock["pendingRelease"];
-        echo: ExternalBlock["echo"];
-      }>(
-        // `collate "C"`: the same byte order as the SQLite store, whatever the
-        // database's own collation is.
-        `select key, ranges, pending_release, echo from blocks
-         where source_id = $1 order by key collate "C"`,
-        [sourceId],
-      );
-      return {
-        revision: source.rows[0]?.revision ?? "0",
-        blocks: rows.map((row) => ({
-          sourceId,
-          key: row.key,
-          ranges: row.ranges,
-          pendingRelease: row.pending_release,
-          echo: row.echo,
-        })),
-      };
-    });
+    return this.#transaction("begin isolation level repeatable read read only", (db) =>
+      readBlocks(db, sourceId),
+    );
   }
 
   async commit(plan: SyncPlan, revision: string): Promise<boolean> {
@@ -173,3 +149,37 @@ async function addSource(db: PoolClient, sourceId: string) {
  */
 const json = (value: unknown): string | null =>
   value === null || value === undefined ? null : JSON.stringify(value);
+
+/**
+ * A source's revision and blocks, on a connection the caller already holds.
+ * For one consistent picture, call it inside a repeatable-read transaction or
+ * one that has locked the source.
+ */
+export async function readBlocks(db: Queryable, sourceId: string): Promise<StoredBlocks> {
+  const source = await db.query<{ revision: string }>(
+    "select revision from sync_sources where source_id = $1",
+    [sourceId],
+  );
+  const { rows } = await db.query<{
+    key: string;
+    ranges: ExternalBlock["ranges"];
+    pending_release: ExternalBlock["pendingRelease"];
+    echo: ExternalBlock["echo"];
+  }>(
+    // `collate "C"`: the same byte order as the SQLite store, whatever the
+    // database's own collation is.
+    `select key, ranges, pending_release, echo from blocks
+     where source_id = $1 order by key collate "C"`,
+    [sourceId],
+  );
+  return {
+    revision: source.rows[0]?.revision ?? "0",
+    blocks: rows.map((row) => ({
+      sourceId,
+      key: row.key,
+      ranges: row.ranges,
+      pendingRelease: row.pending_release,
+      echo: row.echo,
+    })),
+  };
+}

@@ -12,7 +12,7 @@
  *   new one, re-encrypt, then remove the old one.
  */
 
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { ConfigError } from "./config.js";
 
 const IV_BYTES = 12;
@@ -46,6 +46,17 @@ export class Keyring {
     }
     this.#keys = new Map(keys);
     this.current = Math.max(...keys.keys());
+  }
+
+  /**
+   * A key for another purpose, derived from the current link key (HKDF), so the
+   * service needs no second secret. It changes when a new link key is added.
+   */
+  derive(purpose: string): Buffer {
+    const key = this.#keys.get(this.current) as Buffer;
+    return Buffer.from(
+      hkdfSync("sha256", key, Buffer.alloc(0), `rental-sync-service/${purpose}`, 32),
+    );
   }
 
   /**

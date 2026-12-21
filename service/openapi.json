@@ -1,0 +1,2425 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Rental Sync service",
+    "version": "0.1.0",
+    "description": "A reference service for the Rental Sync library, for synthetic calendars only. It never promises real-time sync, or that double bookings cannot happen: sites refresh their calendars on their own schedule."
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A token from `npm run token`."
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "required": ["type", "status", "code", "title"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["about:blank"]
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable: act on this, not on the title."
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["field", "message"],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "description": "RFC 9457. Never repeats a value from the request.",
+        "examples": [
+          {
+            "type": "about:blank",
+            "status": 404,
+            "code": "not-found",
+            "title": "Source not found."
+          }
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Liveness: the process answers",
+        "tags": ["health"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["ok"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Readiness: the database answers and is migrated",
+        "tags": ["health"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["ok"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready to take requests.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sources": {
+      "get": {
+        "summary": "List calendar sources",
+        "tags": ["sources"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "in": "query",
+            "name": "propertyId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "boolean"
+            },
+            "in": "query",
+            "name": "enabled",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "`nextCursor` from the previous page. Opaque."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "nextCursor"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "propertyId",
+                          "name",
+                          "timeZone",
+                          "everyMinutes",
+                          "enabled",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "examples": ["beach-house/airbnb"]
+                          },
+                          "propertyId": {
+                            "type": "string",
+                            "examples": ["beach-house"]
+                          },
+                          "name": {
+                            "type": "string",
+                            "examples": ["airbnb"]
+                          },
+                          "timeZone": {
+                            "type": "string",
+                            "examples": ["America/New_York"]
+                          },
+                          "everyMinutes": {
+                            "type": "integer",
+                            "examples": [60]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "description": "A calendar source. Its link is never returned."
+                      }
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources": {
+      "post": {
+        "summary": "Add a calendar source",
+        "tags": ["sources"],
+        "description": "The link is checked (https, a public host name) and stored encrypted. It is never returned. Send `Idempotency-Key` to retry safely.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "timeZone", "link"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "examples": ["airbnb"]
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "The property's IANA time zone. Times in the feed are read in it.",
+                    "examples": ["America/New_York"]
+                  },
+                  "link": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 2048,
+                    "writeOnly": true,
+                    "description": "The calendar's https (or webcal) address. A credential: stored encrypted, never returned.",
+                    "examples": ["https://calendar.example.com/ical/listing-1234.ics"]
+                  },
+                  "everyMinutes": {
+                    "type": "integer",
+                    "minimum": 15,
+                    "maximum": 1440,
+                    "description": "How often to read it when all is well. Sites refresh every 30 minutes to 3 hours.",
+                    "examples": [60]
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "example": "5f0c2a9e-3b1d-4e8a-9c7f-2d6b1a0e4c93",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Optional. 1 to 255 visible ASCII characters, unique per change, such as a UUID. A retry with the same key and body gets the first answer back, with `Idempotent-Replayed: true`, and changes nothing. Kept 24 hours."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "A calendar source. Its link is never returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "propertyId",
+                    "name",
+                    "timeZone",
+                    "everyMinutes",
+                    "enabled",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "examples": ["beach-house/airbnb"]
+                    },
+                    "propertyId": {
+                      "type": "string",
+                      "examples": ["beach-house"]
+                    },
+                    "name": {
+                      "type": "string",
+                      "examples": ["airbnb"]
+                    },
+                    "timeZone": {
+                      "type": "string",
+                      "examples": ["America/New_York"]
+                    },
+                    "everyMinutes": {
+                      "type": "integer",
+                      "examples": [60]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "description": "A calendar source. Its link is never returned."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It conflicts with the current state: see `code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "This Idempotency-Key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}": {
+      "get": {
+        "summary": "A source and how far it can be trusted now",
+        "tags": ["sources"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["source", "status"],
+                  "properties": {
+                    "source": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "propertyId",
+                        "name",
+                        "timeZone",
+                        "everyMinutes",
+                        "enabled",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "examples": ["beach-house/airbnb"]
+                        },
+                        "propertyId": {
+                          "type": "string",
+                          "examples": ["beach-house"]
+                        },
+                        "name": {
+                          "type": "string",
+                          "examples": ["airbnb"]
+                        },
+                        "timeZone": {
+                          "type": "string",
+                          "examples": ["America/New_York"]
+                        },
+                        "everyMinutes": {
+                          "type": "integer",
+                          "examples": [60]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "description": "A calendar source. Its link is never returned."
+                    },
+                    "status": {
+                      "type": "object",
+                      "required": [
+                        "freshness",
+                        "lastAttemptAt",
+                        "lastCompleteAt",
+                        "nextAttemptAt",
+                        "consecutiveFailures",
+                        "blocks",
+                        "awaitingApproval"
+                      ],
+                      "properties": {
+                        "freshness": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": ["never-read"]
+                            },
+                            {
+                              "type": "string",
+                              "enum": ["stale"]
+                            },
+                            {
+                              "type": "string",
+                              "enum": ["incomplete"]
+                            },
+                            {
+                              "type": "string",
+                              "enum": ["current"]
+                            }
+                          ],
+                          "description": "Only `current` means the last read understood the whole calendar recently."
+                        },
+                        "lastAttemptAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "lastCompleteAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextAttemptAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        },
+                        "blocks": {
+                          "type": "integer",
+                          "description": "Stays and blocks held for this source."
+                        },
+                        "awaitingApproval": {
+                          "type": "integer",
+                          "description": "Releases waiting for a person."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change a source",
+        "tags": ["sources"],
+        "description": "A new `link` replaces the old one, encrypted with the current key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "timeZone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "The property's IANA time zone. Times in the feed are read in it.",
+                    "examples": ["America/New_York"]
+                  },
+                  "link": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 2048,
+                    "writeOnly": true,
+                    "description": "The calendar's https (or webcal) address. A credential: stored encrypted, never returned.",
+                    "examples": ["https://calendar.example.com/ical/listing-1234.ics"]
+                  },
+                  "everyMinutes": {
+                    "type": "integer",
+                    "minimum": 15,
+                    "maximum": 1440,
+                    "description": "How often to read it when all is well. Sites refresh every 30 minutes to 3 hours.",
+                    "examples": [60]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "example": "5f0c2a9e-3b1d-4e8a-9c7f-2d6b1a0e4c93",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Optional. 1 to 255 visible ASCII characters, unique per change, such as a UUID. A retry with the same key and body gets the first answer back, with `Idempotent-Replayed: true`, and changes nothing. Kept 24 hours."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A calendar source. Its link is never returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "propertyId",
+                    "name",
+                    "timeZone",
+                    "everyMinutes",
+                    "enabled",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "examples": ["beach-house/airbnb"]
+                    },
+                    "propertyId": {
+                      "type": "string",
+                      "examples": ["beach-house"]
+                    },
+                    "name": {
+                      "type": "string",
+                      "examples": ["airbnb"]
+                    },
+                    "timeZone": {
+                      "type": "string",
+                      "examples": ["America/New_York"]
+                    },
+                    "everyMinutes": {
+                      "type": "integer",
+                      "examples": [60]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "description": "A calendar source. Its link is never returned."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "This Idempotency-Key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a source",
+        "tags": ["sources"],
+        "description": "Only a disabled source that holds no nights: its blocks keep nights closed, and removing it must not open them.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "example": "5f0c2a9e-3b1d-4e8a-9c7f-2d6b1a0e4c93",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Optional. 1 to 255 visible ASCII characters, unique per change, such as a UUID. A retry with the same key and body gets the first answer back, with `Idempotent-Replayed: true`, and changes nothing. Kept 24 hours."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It conflicts with the current state: see `code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "This Idempotency-Key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}/blocks": {
+      "get": {
+        "summary": "The nights this source holds",
+        "tags": ["blocks"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "nights", "waitingForRelease", "suspectedCopy"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "A hash: the feed's own event ID can name a guest, so it is never shown.",
+                            "examples": ["blk_Q2xh1n0d9tS7mHqk3V5x8w"]
+                          },
+                          "nights": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["start", "end"],
+                              "properties": {
+                                "start": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "First night."
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "Check-out day: not a night."
+                                }
+                              },
+                              "description": "Nights from `start` up to, not including, `end`."
+                            }
+                          },
+                          "waitingForRelease": {
+                            "type": "boolean"
+                          },
+                          "suspectedCopy": {
+                            "type": "boolean",
+                            "description": "Probably a copy of nights we sent to the site."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}/releases": {
+      "get": {
+        "summary": "Nights this source no longer claims, waiting for a person",
+        "tags": ["releases"],
+        "description": "They stay closed until a release is approved.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "blockId",
+                          "reason",
+                          "since",
+                          "nights",
+                          "wholeFeedVanished"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Names these exact nights for this reason. Any change gives a new ID.",
+                            "examples": ["rel_7Hc2pQ0wXk4LmN8sT1vB6e"]
+                          },
+                          "blockId": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "examples": ["missing"]
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "nights": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["start", "end"],
+                              "properties": {
+                                "start": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "First night."
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "Check-out day: not a night."
+                                }
+                              },
+                              "description": "Nights from `start` up to, not including, `end`."
+                            }
+                          },
+                          "wholeFeedVanished": {
+                            "type": "boolean",
+                            "description": "Every upcoming block disappeared at once: more likely a broken feed than cancellations."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}/releases/{releaseId}/approvals": {
+      "post": {
+        "summary": "Approve one release of exact nights",
+        "tags": ["releases"],
+        "description": "Queues a sync that reads the calendar again and opens these nights only if they still match exactly. If anything changed, nothing opens.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^rel_[A-Za-z0-9_-]{22}$"
+            },
+            "in": "path",
+            "name": "releaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "example": "5f0c2a9e-3b1d-4e8a-9c7f-2d6b1a0e4c93",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Optional. 1 to 255 visible ASCII characters, unique per change, such as a UUID. A retry with the same key and body gets the first answer back, with `Idempotent-Replayed: true`, and changes nothing. Kept 24 hours."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "A request to read a source, or to apply one approved release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "sourceId",
+                    "kind",
+                    "releaseId",
+                    "status",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "examples": ["beach-house/airbnb"]
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["sync"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["approve"]
+                        }
+                      ]
+                    },
+                    "releaseId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["queued"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["running"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["done"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["failed"]
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "description": "A request to read a source, or to apply one approved release."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It conflicts with the current state: see `code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "This Idempotency-Key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}/sync-requests": {
+      "post": {
+        "summary": "Ask for the calendar to be read now",
+        "tags": ["sync"],
+        "description": "Returns 202 with the request. While one waits, asking again returns the same one, so the calendar is read once.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "example": "5f0c2a9e-3b1d-4e8a-9c7f-2d6b1a0e4c93",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Optional. 1 to 255 visible ASCII characters, unique per change, such as a UUID. A retry with the same key and body gets the first answer back, with `Idempotent-Replayed: true`, and changes nothing. Kept 24 hours."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "A request to read a source, or to apply one approved release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "sourceId",
+                    "kind",
+                    "releaseId",
+                    "status",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "examples": ["beach-house/airbnb"]
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["sync"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["approve"]
+                        }
+                      ]
+                    },
+                    "releaseId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["queued"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["running"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["done"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["failed"]
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "description": "A request to read a source, or to apply one approved release."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It conflicts with the current state: see `code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "This Idempotency-Key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "This source's sync requests, newest first",
+        "tags": ["sync"],
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["queued"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["running"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["done"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["failed"]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "`nextCursor` from the previous page. Opaque."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "nextCursor"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "sourceId",
+                          "kind",
+                          "releaseId",
+                          "status",
+                          "createdAt",
+                          "startedAt",
+                          "finishedAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "sourceId": {
+                            "type": "string",
+                            "examples": ["beach-house/airbnb"]
+                          },
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["sync"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["approve"]
+                              }
+                            ]
+                          },
+                          "releaseId": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["queued"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["running"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["done"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["failed"]
+                              }
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "startedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "finishedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "description": "A request to read a source, or to apply one approved release."
+                      }
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync-requests/{id}": {
+      "get": {
+        "summary": "One sync request",
+        "tags": ["sync"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A request to read a source, or to apply one approved release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "sourceId",
+                    "kind",
+                    "releaseId",
+                    "status",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "examples": ["beach-house/airbnb"]
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["sync"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["approve"]
+                        }
+                      ]
+                    },
+                    "releaseId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["queued"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["running"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["done"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["failed"]
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "description": "A request to read a source, or to apply one approved release."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/sources/{name}/attempts": {
+      "get": {
+        "summary": "Sync history, newest first",
+        "tags": ["history"],
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["complete"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["incomplete"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["rejected"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["unavailable"]
+                },
+                {
+                  "type": "string",
+                  "enum": ["superseded"]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "result",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "`nextCursor` from the previous page. Opaque."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+            },
+            "example": "airbnb",
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "nextCursor"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "startedAt",
+                          "finishedAt",
+                          "result",
+                          "failure",
+                          "issues",
+                          "changes",
+                          "awaitingApproval",
+                          "nextAttemptAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "finishedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "result": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["complete"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["incomplete"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["rejected"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["unavailable"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["superseded"]
+                              }
+                            ]
+                          },
+                          "failure": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "required": ["code", "retryable"],
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "examples": ["timeout"]
+                                  },
+                                  "retryable": {
+                                    "type": "boolean"
+                                  },
+                                  "httpStatus": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "issues": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Kinds of problem found in the feed."
+                          },
+                          "changes": {
+                            "type": "integer"
+                          },
+                          "awaitingApproval": {
+                            "type": "integer"
+                          },
+                          "nextAttemptAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/availability": {
+      "get": {
+        "summary": "Nights that some calendar holds",
+        "tags": ["properties"],
+        "description": "Every source's blocks together, waiting releases included. Check `allCurrent`: nights not listed are free only as far as these calendars know.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "example": "2027-06-01",
+            "in": "query",
+            "name": "from",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "example": "2027-07-01",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "description": "Not included. At most 731 days after `from`."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["propertyId", "from", "to", "unavailable", "sources", "allCurrent"],
+                  "properties": {
+                    "propertyId": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "unavailable": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["start", "end"],
+                        "properties": {
+                          "start": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                            "description": "First night."
+                          },
+                          "end": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                            "description": "Check-out day: not a night."
+                          }
+                        },
+                        "description": "Nights from `start` up to, not including, `end`."
+                      },
+                      "description": "Nights some calendar holds, waiting releases included. Nights not listed are free only as far as these calendars know."
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "freshness"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "freshness": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["never-read"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["stale"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["incomplete"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["current"]
+                              }
+                            ],
+                            "description": "Only `current` means the last read understood the whole calendar recently."
+                          }
+                        }
+                      }
+                    },
+                    "allCurrent": {
+                      "type": "boolean",
+                      "description": "False if any calendar is stale, partly unreadable or never read: then free nights may not be free."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/conflicts": {
+      "get": {
+        "summary": "Nights held by two calendars at once, from today",
+        "tags": ["properties"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["nights", "a", "b", "sameNights", "likelyCopy", "text"],
+                        "properties": {
+                          "nights": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["start", "end"],
+                              "properties": {
+                                "start": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "First night."
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                  "description": "Check-out day: not a night."
+                                }
+                              },
+                              "description": "Nights from `start` up to, not including, `end`."
+                            }
+                          },
+                          "a": {
+                            "type": "object",
+                            "required": ["sourceId", "blockId"],
+                            "properties": {
+                              "sourceId": {
+                                "type": "string"
+                              },
+                              "blockId": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "b": {
+                            "type": "object",
+                            "required": ["sourceId", "blockId"],
+                            "properties": {
+                              "sourceId": {
+                                "type": "string"
+                              },
+                              "blockId": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "sameNights": {
+                            "type": "boolean"
+                          },
+                          "likelyCopy": {
+                            "type": "boolean"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "One sentence for a person. Names no guest."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "sources",
+      "description": "Calendars to read. Links are write-only."
+    },
+    {
+      "name": "blocks",
+      "description": "Nights held by a source."
+    },
+    {
+      "name": "releases",
+      "description": "Nights a source no longer claims, and their approval."
+    },
+    {
+      "name": "sync",
+      "description": "Asking for a calendar to be read now."
+    },
+    {
+      "name": "history",
+      "description": "What each read found."
+    },
+    {
+      "name": "properties",
+      "description": "Availability and conflicts across sources."
+    },
+    {
+      "name": "health",
+      "description": "For a platform's probes. No token needed."
+    }
+  ]
+}

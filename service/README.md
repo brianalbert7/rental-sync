@@ -2,7 +2,7 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 1 of 8.** It starts, answers `/healthz` and stops cleanly, and it has Postgres storage with migrations and encrypted calendar links. It has no API and reads no calendars yet. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+> **Status: milestone 2 of 8.** It has a REST API with token authentication, interactive documentation at `/docs`, Postgres storage with migrations, and encrypted calendar links. It does not read calendars yet: "sync now" and approvals are queued for the worker that milestone 3 adds. Do not give it real calendar links: it is built and tested for synthetic calendars only.
 
 ## What it will be
 
@@ -31,16 +31,23 @@ It uses the library only through its package (`"rental-sync": "file:.."`), exact
 npm ci && npm run build        # the library, in the repository's root
 cd service
 npm ci --ignore-scripts
-npm run build && npm start     # http://127.0.0.1:3000/healthz
+npm run build
+npm run token                  # prints a token, once, and its hash
+DATABASE_URL=… npm run migrate
+DATABASE_URL=… LINK_KEYS=… API_TOKEN_HASHES=… npm start
 ```
+
+Then open http://127.0.0.1:3000/docs, choose **Authorize**, paste the token, and try the routes. Every call to `/v1` needs `Authorization: Bearer <token>`.
 
 | Variable | Default | |
 |---|---|---|
 | `HOST` | `127.0.0.1` | Where to listen. `0.0.0.0` only inside a container |
 | `PORT` | `3000` | |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | How long a stop may take before the process exits with an error |
-| `DATABASE_URL` | | `postgres://…`, for `migrate` and `reencrypt` so far. Never printed |
-| `LINK_KEYS` | | Keys for calendar links: `1:<base64>,2:<base64>`, each 32 bytes from `openssl rand -base64 32`. New links use the highest version. Never printed |
+| `DATABASE_URL` | | `postgres://…`. Required. Never printed |
+| `LINK_KEYS` | | Keys for calendar links: `1:<base64>,2:<base64>`, each 32 bytes from `openssl rand -base64 32`. New links use the highest version. Required. Never printed |
+| `API_TOKEN_HASHES` | | SHA-256 hashes of the API tokens, in hex, separated by commas. Required. Several allow a token to be replaced without downtime |
+| `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`. Logs are JSON lines on standard output |
 
 A bad value stops the process at once with a message that names the variable, never its value.
 
@@ -48,11 +55,19 @@ A bad value stops the process at once with a message that names the variable, ne
 |---|---|
 | `npm run migrate` | Applies the migrations in `migrations/` that the database has not had, each in its own transaction. Run it once per release, before starting the new version |
 | `npm run reencrypt` | After a new key is added to `LINK_KEYS`, encrypts every link with it. Then the old key can be removed |
+| `npm run token` | Makes an API token. The token goes to the client; its hash goes into `API_TOKEN_HASHES` |
+| `npm run openapi` | Writes [openapi.json](openapi.json) from the routes. A test fails if the committed file differs |
+
+## The API
+
+The routes, status codes, errors and examples are in [openapi.json](openapi.json), and at `/docs` on a running service. In short: sources under `/v1/properties/{property}/sources`, their blocks, releases, sync requests and history beneath each source, and availability and conflicts per property. Errors are problem documents (`application/problem+json`) with a stable `code`. Writes accept an `Idempotency-Key` header. Lists take `limit` and `cursor`. [LEARNING.md](LEARNING.md#4-milestone-2-the-rest-api) explains each choice.
+
+Calendar links are write-only: no response, error or log line ever contains one. Block and release IDs are hashes, because the feed's own event IDs can name a guest.
 
 ## Tests
 
 They run against a real Postgres. With Docker running, the tests start a throwaway Postgres 17 container themselves and remove it afterwards. Or set `TEST_DATABASE_URL` to a server you can throw away: the tests create and drop databases in it. `TEST_POSTGRES_IMAGE` picks another image.
 
-`npm run verify` type-checks, builds and tests, including the built process itself. Linting runs from the root (`npm run lint`), with the library's settings, in the library's CI.
+`npm run verify` type-checks, builds and tests, including the built process itself, every route against a real database, and searches every response and log line for links, tokens and guest details. Linting runs from the root (`npm run lint`), with the library's settings, in the library's CI.
 
 [LEARNING.md](LEARNING.md) explains the design, its costs, what can fail, and the ideas behind it.

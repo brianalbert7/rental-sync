@@ -67,7 +67,10 @@ interface Applied {
 }
 
 /** Brings the database up to date. Returns the names of the migrations it applied. */
-export async function migrate(pool: Pool, migrations = readMigrations()): Promise<string[]> {
+export async function migrate(
+  pool: Pool,
+  migrations: readonly Migration[] = readMigrations(),
+): Promise<string[]> {
   const client = await pool.connect();
   let broken = false;
   try {
@@ -122,7 +125,10 @@ export async function migrate(pool: Pool, migrations = readMigrations()): Promis
 }
 
 /** Throws unless every migration, and nothing else, has been applied. Changes nothing. */
-export async function assertSchemaCurrent(pool: Pool, migrations = readMigrations()) {
+export async function assertSchemaCurrent(
+  pool: Pool,
+  migrations: readonly Migration[] = readMigrations(),
+) {
   const client = await pool.connect();
   try {
     const exists = await client.query("select to_regclass('schema_migrations') as name");

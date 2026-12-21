@@ -6,23 +6,42 @@
 import type { Pool } from "pg";
 import { normalizeFeedUrl } from "rental-sync/fetch";
 import type { Keyring } from "../links.js";
+import type { Queryable } from "./queryable.js";
 
 export interface NewSource {
+  /** `property/name`. The part before the first slash is the property. */
   readonly id: string;
   readonly timeZone: string;
   /** A credential. Never logged, returned or stored as text. */
   readonly link: string;
+  readonly everyMinutes?: number;
+  readonly enabled?: boolean;
 }
 
 /** A source as anyone may see it: never with its link. */
 export interface Source {
   readonly id: string;
+  readonly propertyId: string;
   readonly timeZone: string;
+  readonly everyMinutes: number;
+  readonly enabled: boolean;
   readonly linkKeyVersion: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
+export type RefusalCode =
+  "invalid-id" | "invalid-time-zone" | "invalid-link" | "invalid-interval" | "source-exists";
+
+/** A source that cannot be stored as asked. The message is written here and safe to show. */
 export class SourceRefused extends Error {
   override readonly name = "SourceRefused";
+  constructor(
+    readonly code: RefusalCode,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -33,7 +52,7 @@ export class SourceRefused extends Error {
 function checkedLink(link: string): string {
   const normalized = normalizeFeedUrl(link);
   if (!normalized || PRIVATE_NAME.test(new URL(normalized).hostname.replace(/\.$/, ""))) {
-    throw new SourceRefused("The calendar link is not a public https address.");
+    throw new SourceRefused("invalid-link", "The calendar link is not a public https address.");
   }
   return normalized;
 }
@@ -45,36 +64,159 @@ function checkedLink(link: string): string {
  */
 const PRIVATE_NAME = /^[^.]+$|\.(localhost|local|internal|lan|home\.arpa|corp|intranet)\.?$/i;
 
-/** The same rule as the table's check, so a bad ID never reaches the database. */
+/** The same rules as the table's checks, so a bad value never reaches the database. */
 const SOURCE_ID = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
+const PROPERTY_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-export async function addSource(pool: Pool, keys: Keyring, source: NewSource): Promise<Source> {
-  if (!SOURCE_ID.test(source.id)) {
-    throw new SourceRefused("A source ID is 1 to 128 of a-z, 0-9, '.', '_', '/' and '-'.");
-  }
-  if (!isTimeZone(source.timeZone)) throw new SourceRefused("Unknown time zone.");
-  const { ciphertext, keyVersion } = keys.encrypt(checkedLink(source.link), source.id);
-  const { rows } = await pool.query<{ id: string }>(
-    `insert into sources (id, time_zone, link_ciphertext, link_key_version)
-     values ($1, $2, $3, $4) on conflict (id) do nothing returning id`,
-    [source.id, source.timeZone, ciphertext, keyVersion],
-  );
-  if (rows.length === 0) throw new SourceRefused("A source with this ID exists already.");
-  return { id: source.id, timeZone: source.timeZone, linkKeyVersion: keyVersion };
+const COLUMNS = `id, property_id, time_zone, every_minutes, enabled, link_key_version,
+  created_at, updated_at`;
+
+interface Row {
+  id: string;
+  property_id: string;
+  time_zone: string;
+  every_minutes: number;
+  enabled: boolean;
+  link_key_version: number;
+  created_at: Date;
+  updated_at: Date;
 }
 
-export async function getSource(pool: Pool, id: string): Promise<Source | null> {
-  const { rows } = await pool.query<{ id: string; time_zone: string; link_key_version: number }>(
-    "select id, time_zone, link_key_version from sources where id = $1",
-    [id],
+const toSource = (row: Row): Source => ({
+  id: row.id,
+  propertyId: row.property_id,
+  timeZone: row.time_zone,
+  everyMinutes: row.every_minutes,
+  enabled: row.enabled,
+  linkKeyVersion: row.link_key_version,
+  createdAt: row.created_at.toISOString(),
+  updatedAt: row.updated_at.toISOString(),
+});
+
+function checkInterval(minutes: number | undefined) {
+  if (minutes !== undefined && !(Number.isInteger(minutes) && minutes >= 15 && minutes <= 1440)) {
+    throw new SourceRefused("invalid-interval", "Read every 15 to 1440 minutes.");
+  }
+}
+
+export async function addSource(db: Queryable, keys: Keyring, source: NewSource): Promise<Source> {
+  const propertyId = source.id.split("/")[0] ?? "";
+  if (!SOURCE_ID.test(source.id) || !PROPERTY_ID.test(propertyId)) {
+    throw new SourceRefused(
+      "invalid-id",
+      "A source ID is 1 to 128 of a-z, 0-9, '.', '_', '/' and '-', starting with its property.",
+    );
+  }
+  if (!isTimeZone(source.timeZone))
+    throw new SourceRefused("invalid-time-zone", "Unknown time zone.");
+  checkInterval(source.everyMinutes);
+  const { ciphertext, keyVersion } = keys.encrypt(checkedLink(source.link), source.id);
+  const { rows } = await db.query<Row>(
+    `insert into sources (id, property_id, time_zone, link_ciphertext, link_key_version,
+       every_minutes, enabled)
+     values ($1, $2, $3, $4, $5, coalesce($6, 60), coalesce($7, true))
+     on conflict (id) do nothing returning ${COLUMNS}`,
+    [
+      source.id,
+      propertyId,
+      source.timeZone,
+      ciphertext,
+      keyVersion,
+      source.everyMinutes ?? null,
+      source.enabled ?? null,
+    ],
   );
   const row = rows[0];
-  return row ? { id: row.id, timeZone: row.time_zone, linkKeyVersion: row.link_key_version } : null;
+  if (!row) throw new SourceRefused("source-exists", "A source with this ID exists already.");
+  return toSource(row);
+}
+
+/**
+ * `lock`, inside a transaction: holds the row until it ends, so the source
+ * cannot be removed under work that refers to it.
+ */
+export async function getSource(
+  db: Queryable,
+  id: string,
+  { lock = false } = {},
+): Promise<Source | null> {
+  const { rows } = await db.query<Row>(
+    `select ${COLUMNS} from sources where id = $1${lock ? " for share" : ""}`,
+    [id],
+  );
+  return rows[0] ? toSource(rows[0]) : null;
+}
+
+export interface SourceFilter {
+  readonly propertyId?: string;
+  readonly enabled?: boolean;
+  /** Only IDs after this one: keyset pagination, stable while rows are added. */
+  readonly after?: string;
+  /** Without one, every match. */
+  readonly limit?: number;
+}
+
+/** In ID order. Asks for one more than `limit`, to know whether there is a next page. */
+export async function listSources(db: Queryable, filter: SourceFilter): Promise<Source[]> {
+  const { rows } = await db.query<Row>(
+    `select ${COLUMNS} from sources
+     where ($1::text is null or property_id = $1)
+       and ($2::boolean is null or enabled = $2)
+       and ($3::text is null or id collate "C" > $3)
+     order by id collate "C" limit $4`,
+    [
+      filter.propertyId ?? null,
+      filter.enabled ?? null,
+      filter.after ?? null,
+      filter.limit === undefined ? null : filter.limit + 1,
+    ],
+  );
+  return rows.map(toSource);
+}
+
+export interface SourceChange {
+  readonly timeZone?: string;
+  readonly everyMinutes?: number;
+  readonly enabled?: boolean;
+  /** A new link replaces the old, encrypted with the current key. */
+  readonly link?: string;
+}
+
+export async function changeSource(
+  db: Queryable,
+  keys: Keyring,
+  id: string,
+  change: SourceChange,
+): Promise<Source | null> {
+  if (change.timeZone !== undefined && !isTimeZone(change.timeZone)) {
+    throw new SourceRefused("invalid-time-zone", "Unknown time zone.");
+  }
+  checkInterval(change.everyMinutes);
+  const link = change.link === undefined ? null : keys.encrypt(checkedLink(change.link), id);
+  const { rows } = await db.query<Row>(
+    `update sources set
+       time_zone = coalesce($2, time_zone),
+       every_minutes = coalesce($3, every_minutes),
+       enabled = coalesce($4, enabled),
+       link_ciphertext = coalesce($5, link_ciphertext),
+       link_key_version = coalesce($6, link_key_version),
+       updated_at = now()
+     where id = $1 returning ${COLUMNS}`,
+    [
+      id,
+      change.timeZone ?? null,
+      change.everyMinutes ?? null,
+      change.enabled ?? null,
+      link?.ciphertext ?? null,
+      link?.keyVersion ?? null,
+    ],
+  );
+  return rows[0] ? toSource(rows[0]) : null;
 }
 
 /** The link in clear, for reading the calendar. Null for an unknown source. */
-export async function readLink(pool: Pool, keys: Keyring, id: string): Promise<string | null> {
-  const { rows } = await pool.query<{ link_ciphertext: Buffer; link_key_version: number }>(
+export async function readLink(db: Queryable, keys: Keyring, id: string): Promise<string | null> {
+  const { rows } = await db.query<{ link_ciphertext: Buffer; link_key_version: number }>(
     "select link_ciphertext, link_key_version from sources where id = $1",
     [id],
   );

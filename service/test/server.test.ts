@@ -6,7 +6,7 @@ import { buildApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
 import { serve } from "../src/server.js";
 
-const config: Config = { host: "127.0.0.1", port: 1, shutdownMs: 2_000 };
+const config: Config = { host: "127.0.0.1", port: 1, shutdownMs: 2_000, logLevel: "silent" };
 const open: { close(): Promise<unknown> }[] = [];
 
 afterEach(async () => {
@@ -29,13 +29,13 @@ async function start(shutdownMs = config.shutdownMs) {
 
 describe("buildApp", () => {
   it("answers /healthz", async () => {
-    const response = await buildApp().inject({ method: "GET", url: "/healthz" });
+    const response = await (await buildApp()).inject({ method: "GET", url: "/healthz" });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "ok" });
   });
 
   it("answers 404 for anything else", async () => {
-    const response = await buildApp().inject({ method: "GET", url: "/sources" });
+    const response = await (await buildApp()).inject({ method: "GET", url: "/sources" });
     expect(response.statusCode).toBe(404);
   });
 });
@@ -75,8 +75,8 @@ describe("serve", () => {
     const reached = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const build = () => {
-      const app = buildApp();
+    const build = async () => {
+      const app = await buildApp();
       app.get("/slow", async () => {
         started();
         await slow;
@@ -99,10 +99,13 @@ describe("serve", () => {
   }
 
   it("lets a request in progress finish, then exits 0", async () => {
-    const { port, signals, exit, finish, pending, closed } = await startSlow(2_000);
+    const { app, port, signals, exit, finish, pending, closed } = await startSlow(2_000);
     signals.emit("SIGTERM");
 
-    // New connections are refused while the stop is under way.
+    // New connections are refused while the stop is under way. Closing first
+    // runs the app's own clean-up, so wait until it has stopped listening: a
+    // connection made before then is accepted, then reset.
+    await vi.waitFor(() => expect(app.server.listening).toBe(false));
     const refused = await new Promise((resolve) => {
       const socket = connect(port, "127.0.0.1");
       socket.once("connect", () => resolve("accepted"));

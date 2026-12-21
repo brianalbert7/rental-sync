@@ -1,12 +1,16 @@
 /** The real process, built: exit codes and signals cannot be pretended here. */
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { hashToken, newToken } from "../src/api/tokens.js";
 import { ConfigError } from "../src/config.js";
+import { migrate } from "../src/db/migrations.js";
 import { describeFailure } from "../src/errors.js";
+import { freshDatabase } from "./support/db.js";
 
 const MAIN = fileURLToPath(new URL("../dist/main.js", import.meta.url));
 
@@ -35,6 +39,20 @@ function run(env: Record<string, string>, preload?: string) {
   return { child, exited, output: () => output };
 }
 
+/** Everything the service needs to start, on a migrated database of its own. */
+let ready: Record<string, string>;
+const token = newToken();
+beforeAll(async () => {
+  const { pool, url } = await freshDatabase();
+  await migrate(pool);
+  ready = {
+    DATABASE_URL: url,
+    LINK_KEYS: `1:${randomBytes(32).toString("base64")}`,
+    API_TOKEN_HASHES: hashToken(token),
+    LOG_LEVEL: "silent",
+  };
+});
+
 const waitForOutput = async (read: () => string, text: string, child: ChildProcess) => {
   for (let i = 0; i < 100 && !read().includes(text) && child.exitCode === null; i++) {
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -45,16 +63,22 @@ const waitForOutput = async (read: () => string, text: string, child: ChildProce
 describe("the built service", () => {
   it("serves, and exits 0 on SIGTERM", async () => {
     const port = await freePort();
-    const { child, exited, output } = run({ PORT: String(port) });
+    const { child, exited, output } = run({ ...ready, PORT: String(port) });
     await waitForOutput(output, "Listening on 127.0.0.1", child);
     expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:${port}/readyz`)).status).toBe(200);
+    const sources = await fetch(`http://127.0.0.1:${port}/v1/sources`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(sources.status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:${port}/v1/sources`)).status).toBe(401);
     child.kill("SIGTERM");
     expect(await exited).toBe(0);
   });
 
   it("exits 0 on SIGTERM soon, also with an idle keep-alive connection open", async () => {
     const port = await freePort();
-    const { child, exited, output } = run({ PORT: String(port) });
+    const { child, exited, output } = run({ ...ready, PORT: String(port) });
     await waitForOutput(output, "Listening on 127.0.0.1", child);
     // A client that keeps its connection open after an answer, as browsers and
     // load balancers do. Node would otherwise wait up to 72 s for it.
@@ -70,7 +94,7 @@ describe("the built service", () => {
   });
 
   it("exits 1 on a bad setting, naming it but not its value", async () => {
-    const { exited, output } = run({ PORT: "s3cret-looking-value" });
+    const { exited, output } = run({ ...ready, PORT: "s3cret-looking-value" });
     expect(await exited).toBe(1);
     expect(output()).toContain("PORT");
     expect(output()).not.toContain("s3cret-looking-value");
@@ -80,10 +104,32 @@ describe("the built service", () => {
     const taken = createServer().listen(0, "127.0.0.1");
     await once(taken, "listening");
     const { port } = taken.address() as { port: number };
-    const { exited, output } = run({ PORT: String(port) });
+    const { exited, output } = run({ ...ready, PORT: String(port) });
     expect(await exited).toBe(1);
     taken.close();
     expect(output().trim()).toBe("The service stopped on an error (EADDRINUSE).");
+  });
+});
+
+describe("starting without what it needs", () => {
+  it.each(["DATABASE_URL", "LINK_KEYS", "API_TOKEN_HASHES"])(
+    "exits 1 without %s, naming it",
+    async (name) => {
+      const env: Record<string, string> = { ...ready, PORT: "1" };
+      delete env[name];
+      const { exited, output } = run(env);
+      expect(await exited).toBe(1);
+      expect(output()).toContain(name);
+      expect(output()).not.toContain("Listening");
+    },
+  );
+
+  it("refuses a database that is not migrated, and stops cleanly", async () => {
+    const { url } = await freshDatabase();
+    const { exited, output } = run({ ...ready, DATABASE_URL: url, PORT: "1" });
+    expect(await exited).toBe(1);
+    expect(output()).toMatch(/migrat/i);
+    expect(output()).not.toContain(url);
   });
 });
 
@@ -97,7 +143,7 @@ describe("an error that nothing caught", () => {
     ["a rejected promise", `setTimeout(() => { Promise.reject(new Error("read ${link}")) }, 300)`],
   ])("ends the process with code 1 and prints neither message nor stack: %s", async (_, code) => {
     const port = await freePort();
-    const { exited, output } = run({ PORT: String(port) }, code);
+    const { exited, output } = run({ ...ready, PORT: String(port) }, code);
     expect(await exited).toBe(1);
     expect(output()).toContain("Listening on");
     expect(output()).toContain("The service stopped on an error.");

@@ -12,8 +12,8 @@ export interface ServeOptions {
   readonly signals?: Process;
   readonly exit?: (code: number) => void;
   readonly print?: (line: string) => void;
-  /** For tests: the app to serve. */
-  readonly build?: () => FastifyInstance;
+  /** The app to serve. Default: health only. */
+  readonly build?: () => FastifyInstance | Promise<FastifyInstance>;
 }
 
 /**
@@ -24,7 +24,7 @@ export interface ServeOptions {
  */
 export async function serve(config: Config, options: ServeOptions = {}): Promise<FastifyInstance> {
   const { signals = process, exit = process.exit, print = console.log, build = buildApp } = options;
-  const app = build();
+  const app = await build();
   let stopping = false;
   // A request that is still running when the stop begins holds its connection
   // open for the keep-alive time (72 s) after it is answered, which would hold
@@ -32,7 +32,14 @@ export async function serve(config: Config, options: ServeOptions = {}): Promise
   app.addHook("onSend", async (_request, reply) => {
     if (stopping) reply.header("connection", "close");
   });
-  await app.listen({ host: config.host, port: config.port });
+  try {
+    await app.listen({ host: config.host, port: config.port });
+  } catch (error) {
+    // Closing runs the app's own clean-up, such as ending its database pool,
+    // which would otherwise keep the process alive.
+    await app.close().catch(() => {});
+    throw error;
+  }
   print(`Listening on ${config.host}:${(app.server.address() as { port: number }).port}`);
 
   const stop = () => {

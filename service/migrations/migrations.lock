@@ -1,2 +1,3 @@
 # Each migration and its SHA-256. A test compares them: never edit a committed migration, add a new one.
 0001_initial.sql bc742d520fdc195ea44cd731b7fe9614d04d7d72c6bdcf97a3e7b993bf3f22b3
+0002_api.sql a1196dce5a3c989f722af8f6fb6c86a0277d1b73cc9a81e3238441c3550dfeb5

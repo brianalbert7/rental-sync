@@ -3,8 +3,14 @@
  * server never starts one, and starting needs no check of how it was called.
  */
 
+import { TokenVerifier } from "./api/tokens.js";
+import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { readMigrations } from "./db/migrations.js";
+import { createPool, databaseUrl } from "./db/pool.js";
+import { PostgresStore } from "./db/store.js";
 import { describeFailure } from "./errors.js";
+import { Keyring } from "./links.js";
 import { serve } from "./server.js";
 
 // Node's own report of an uncaught error prints its message and stack.
@@ -16,7 +22,31 @@ process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
 
 try {
-  await serve(loadConfig(process.env));
+  const env = process.env;
+  const config = loadConfig(env);
+  // Every setting is checked before anything connects.
+  const keys = Keyring.fromEnv(env.LINK_KEYS);
+  const tokens = TokenVerifier.fromEnv(env.API_TOKEN_HASHES);
+  const url = databaseUrl(env);
+  const migrations = readMigrations();
+  const pool = createPool(url);
+  // Refuses a database that is not migrated, or is from a newer release.
+  const store = await PostgresStore.open(pool).catch(async (error) => {
+    await pool.end();
+    throw error;
+  });
+  await serve(config, {
+    build: async () => {
+      const app = await buildApp({
+        api: { pool, keys, tokens, store, migrations },
+        log: { level: config.logLevel },
+      });
+      app.addHook("onClose", async () => {
+        await pool.end();
+      });
+      return app;
+    },
+  });
 } catch (error) {
   console.error(describeFailure(error));
   process.exitCode = 1;
