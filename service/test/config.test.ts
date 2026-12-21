@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.js";
+import { ConfigError, loadConfig, loadWorkerConfig } from "../src/config.js";
 
 describe("loadConfig", () => {
   it("listens only on this machine unless told otherwise", () => {
@@ -8,6 +8,7 @@ describe("loadConfig", () => {
       port: 3000,
       shutdownMs: 10_000,
       logLevel: "info",
+      metrics: { host: "127.0.0.1", port: 9464 },
     });
   });
 
@@ -18,8 +19,16 @@ describe("loadConfig", () => {
         PORT: "8080",
         SHUTDOWN_TIMEOUT_MS: "25000",
         LOG_LEVEL: "warn",
+        METRICS_HOST: "0.0.0.0",
+        METRICS_PORT: "9100",
       }),
-    ).toEqual({ host: "0.0.0.0", port: 8080, shutdownMs: 25_000, logLevel: "warn" });
+    ).toEqual({
+      host: "0.0.0.0",
+      port: 8080,
+      shutdownMs: 25_000,
+      logLevel: "warn",
+      metrics: { host: "0.0.0.0", port: 9100 },
+    });
   });
 
   it.each([
@@ -36,6 +45,9 @@ describe("loadConfig", () => {
     ["HOST", ""],
     ["HOST", " 0.0.0.0"],
     ["LOG_LEVEL", "verbose"],
+    ["METRICS_PORT", "-1"],
+    ["METRICS_PORT", "65536"],
+    ["METRICS_HOST", ""],
   ])("refuses %s=%j", (name, value) => {
     expect(() => loadConfig({ [name]: value })).toThrow(ConfigError);
   });
@@ -50,5 +62,28 @@ describe("loadConfig", () => {
     }
     expect(message).toContain("PORT");
     expect(message).not.toContain(secret);
+  });
+});
+
+describe("loadWorkerConfig", () => {
+  it("runs four jobs at once, with its own operations port, unless told otherwise", () => {
+    expect(loadWorkerConfig({})).toEqual({
+      concurrency: 4,
+      shutdownMs: 10_000,
+      logLevel: "info",
+      metrics: { host: "127.0.0.1", port: 9465 },
+    });
+    expect(
+      loadWorkerConfig({ WORKER_CONCURRENCY: "16", METRICS_PORT: "0", LOG_LEVEL: "debug" }),
+    ).toMatchObject({ concurrency: 16, logLevel: "debug", metrics: { port: 0 } });
+  });
+
+  it.each([
+    ["WORKER_CONCURRENCY", "0"],
+    ["WORKER_CONCURRENCY", "65"],
+    ["WORKER_CONCURRENCY", "four"],
+    ["METRICS_PORT", "99999"],
+  ])("refuses %s=%j", (name, value) => {
+    expect(() => loadWorkerConfig({ [name]: value })).toThrow(ConfigError);
   });
 });

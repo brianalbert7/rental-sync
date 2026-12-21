@@ -34,7 +34,10 @@ async function lab() {
   return made;
 }
 afterEach(async () => {
-  await Promise.all(labs.splice(0).map((made) => made.close()));
+  const done = labs.splice(0);
+  await Promise.all(done.map((made) => made.close()));
+  // Every test's logs, whatever it was about: no link, guest or event ID.
+  for (const made of done) expectNothingSensitive(made.logs(), made.secrets());
 });
 
 /** The ID the API shows for a source's one waiting release. */
@@ -501,6 +504,10 @@ describe("blocked nights are never opened by a failure", () => {
     const job = (await l.jobs()).at(-1);
     expect(job).toMatchObject({ status: "done", tries: 2, outcome: { released: true } });
     expect(nights(await l.blocks("beach/airbnb"))).toEqual(["2031-05-01..2031-05-05"]);
+    // Counted once, and logged as opened, by the try that finished the job.
+    expect(await l.registry.metrics()).toContain("rental_sync_releases_opened_total 1");
+    const done = l.lines().filter((line) => line.event === "job-done" && line.kind === "approve");
+    expect(done.map((line) => line.released)).toEqual([true]);
   });
 
   it("opens an approved release after some of its nights have passed", async () => {
@@ -647,9 +654,8 @@ describe("blocked nights are never opened by a failure", () => {
 describe("what the worker keeps and logs", () => {
   it("never holds a link, a guest's name or an event ID in jobs, history or logs", async () => {
     const l = await lab();
-    const lines: string[] = [];
     await l.source("beach/airbnb", calendar(GUEST));
-    const worker = l.worker({ log: (event) => lines.push(JSON.stringify(event)) });
+    const worker = l.worker();
     await worker.runOnce();
     l.feeds.set("beach/airbnb", () =>
       Promise.reject(new Error(`could not read https://calendar.example.com/feeds/beach-airbnb`)),
@@ -661,12 +667,19 @@ describe("what the worker keeps and logs", () => {
       (await l.pool.query("select * from attempts")).rows,
       (await l.pool.query("select * from sync_sources")).rows,
     ]);
-    expectNothingSensitive(`${kept}\n${lines.join("\n")}`, [
+    expectNothingSensitive(`${kept}\n${l.logs()}`, [
       "calendar.example.com",
       "feeds/beach-airbnb",
       GUEST_UID,
       "Maria",
     ]);
-    expect(lines.map((line) => JSON.parse(line).event)).toEqual(["job", "job"]);
+    // The second read threw an error that names the link: the library counts
+    // it as the calendar being unavailable, and the line holds only its code.
+    expect(l.lines().map((line) => [line.event, line.result, line.failure])).toEqual([
+      ["sync-attempt", "complete", null],
+      ["job-done", "complete", null],
+      ["sync-attempt", "unavailable", "unknown"],
+      ["job-done", "unavailable", "unknown"],
+    ]);
   });
 });

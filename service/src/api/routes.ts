@@ -5,7 +5,7 @@
  */
 
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import {
   dayAt,
@@ -32,6 +32,9 @@ import {
 } from "../db/sources.js";
 import { type PostgresStore, readBlocks } from "../db/store.js";
 import type { Keyring } from "../links.js";
+import { bounded } from "../observability/bounded.js";
+import { codeOf } from "../observability/log.js";
+import { readState, staleAfterMs } from "../observability/state.js";
 import { idempotent, type Replayable } from "./idempotency.js";
 import { blockId, releaseId } from "./ids.js";
 import { ApiError, notFound } from "./problems.js";
@@ -59,14 +62,31 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
   const { pool, keys, tokens, store } = deps;
   const now = deps.now ?? (() => new Date());
   const fingerprintKey = keys.derive("idempotency-fingerprint");
+  // Within 2 s however the database fails, as for the metrics.
+  const status = bounded(() => readState(pool, now()), 2_000);
 
-  const queue = (db: Queryable, sourceId: string, releaseId: string | null) =>
-    queueRequest(db, sourceId, releaseId).catch((error: unknown) => {
-      if (error instanceof QueueBusy) {
-        throw new ApiError(409, "queue-busy", "The source is being read right now. Try again.");
-      }
-      throw error;
-    });
+  const queue = async (
+    db: Queryable,
+    sourceId: string,
+    releaseId: string | null,
+    request: FastifyRequest,
+  ) => {
+    const queued = await queueRequest(db, sourceId, releaseId, request.id).catch(
+      (error: unknown) => {
+        if (error instanceof QueueBusy) {
+          throw new ApiError(409, "queue-busy", "The source is being read right now. Try again.");
+        }
+        throw error;
+      },
+    );
+    // The job keeps the ID of the request that created it. A request that
+    // joined a waiting job is tied to it here, by the job's ID.
+    request.log.info(
+      { event: "job-queued", job: queued.request.id, source: sourceId, created: queued.created },
+      queued.created ? "job queued" : "joined a waiting job",
+    );
+    return queued;
+  };
 
   api.decorateRequest("credential", "");
   api.addHook("onRequest", async (request, reply) => {
@@ -374,7 +394,7 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
               "It may have changed since it was listed. List the releases again.",
             );
           }
-          return queued(await queue(db, source.id, wanted));
+          return queued(await queue(db, source.id, wanted, request));
         },
       );
       return send(reply, answer);
@@ -405,7 +425,7 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
         async (db) => {
           const source = await existing(request.params.propertyId, request.params.name, db);
           if (!source.enabled) throw disabled();
-          return queued(await queue(db, source.id, null));
+          return queued(await queue(db, source.id, null, request));
         },
       );
       return send(reply, answer);
@@ -535,6 +555,41 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
   }
 
   api.get(
+    "/v1/status",
+    {
+      schema: {
+        tags: ["health"],
+        summary: "The service at a glance, for an operator",
+        description:
+          "Live workers, the queue, and sources by freshness, read from the database: the same numbers as the gauges on the operations port's `/metrics`.",
+        response: { 200: S.Status, ...S.errors(401, 503) },
+      },
+    },
+    async (request) => {
+      const state = await status().catch((error: unknown) => {
+        // Logged, so a bug in the query is not mistaken for the database being away.
+        request.log.warn({ err: error, code: codeOf(error) }, "status reading failed");
+        throw new ApiError(503, "not-ready", "The database is not ready.");
+      });
+      const enabled = state.sources.filter((s) => s.enabled);
+      const by = (freshness: string) => enabled.filter((s) => s.freshness === freshness).length;
+      return {
+        workersAlive: state.workersAlive,
+        jobs: state.jobs,
+        sources: {
+          current: by("current"),
+          incomplete: by("incomplete"),
+          stale: by("stale"),
+          "never-read": by("never-read"),
+          disabled: state.sources.length - enabled.length,
+        },
+        nightsHeld: state.sources.reduce((sum, s) => sum + s.nightsHeld, 0),
+        releasesWaiting: state.sources.reduce((sum, s) => sum + s.releasesWaiting, 0),
+      };
+    },
+  );
+
+  api.get(
     "/v1/properties/:propertyId/availability",
     {
       schema: {
@@ -612,9 +667,6 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
 
 const later = (a: string, b: string) => [a, b].sort()[1] as string;
 const earlier = (a: string, b: string) => [a, b].sort()[0] as string;
-
-/** Stale after three missed reads, and never sooner than 6 hours: Airbnb refreshes every 3. */
-const staleAfterMs = (everyMinutes: number) => Math.max(3 * everyMinutes, 360) * 60_000;
 
 const rangeOf = (range: { start: string; end: string }) => ({
   start: String(range.start),

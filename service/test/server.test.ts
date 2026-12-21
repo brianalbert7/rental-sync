@@ -6,7 +6,13 @@ import { buildApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
 import { serve } from "../src/server.js";
 
-const config: Config = { host: "127.0.0.1", port: 1, shutdownMs: 2_000, logLevel: "silent" };
+const config: Config = {
+  host: "127.0.0.1",
+  port: 1,
+  shutdownMs: 2_000,
+  logLevel: "silent",
+  metrics: { host: "127.0.0.1", port: 0 },
+};
 const open: { close(): Promise<unknown> }[] = [];
 
 afterEach(async () => {

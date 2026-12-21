@@ -4,13 +4,15 @@
  */
 
 import { TokenVerifier } from "./api/tokens.js";
-import { buildApp } from "./app.js";
+import { buildApp, isReady, readiness } from "./app.js";
 import { loadConfig } from "./config.js";
 import { readMigrations } from "./db/migrations.js";
 import { createPool, databaseUrl } from "./db/pool.js";
 import { PostgresStore } from "./db/store.js";
 import { describeFailure } from "./errors.js";
 import { Keyring } from "./links.js";
+import { newRegistry } from "./observability/metrics.js";
+import { close, listen, opsServer } from "./observability/ops.js";
 import { serve } from "./server.js";
 
 // Node's own report of an uncaught error prints its message and stack.
@@ -35,15 +37,27 @@ try {
     await pool.end();
     throw error;
   });
+  const registry = newRegistry("api");
+  let ready = () => isReady(pool, migrations);
+  const ops = opsServer({ live: () => true, ready: () => ready(), registry });
   await serve(config, {
     build: async () => {
       const app = await buildApp({
         api: { pool, keys, tokens, store, migrations },
         log: { level: config.logLevel },
+        metrics: registry,
       });
+      ready = readiness(app, pool, migrations);
       app.addHook("onClose", async () => {
+        await close(ops);
         await pool.end();
       });
+      if (config.metrics.port > 0) {
+        await listen(ops, config.metrics.host, config.metrics.port).catch(async (error) => {
+          await app.close();
+          throw error;
+        });
+      }
       return app;
     },
   });

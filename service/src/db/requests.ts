@@ -89,6 +89,8 @@ export async function queueRequest(
   db: Queryable,
   sourceId: string,
   releaseId: string | null,
+  /** The API request that asked, so the worker's log lines can be found with its. */
+  requestId: string | null = null,
   tries = 3,
 ): Promise<{ request: SyncRequest; created: boolean }> {
   const kind = releaseId === null ? "sync" : "approve";
@@ -97,9 +99,9 @@ export async function queueRequest(
       ? "(source_id) where status = 'queued' and kind = 'sync'"
       : "(source_id, release_id) where status = 'queued' and kind = 'approve'";
   const inserted = await db.query<Row>(
-    `insert into sync_requests (source_id, kind, release_id) values ($1, $2, $3)
+    `insert into sync_requests (source_id, kind, release_id, request_id) values ($1, $2, $3, $4)
      on conflict ${target} do nothing returning ${COLUMNS}`,
-    [sourceId, kind, releaseId],
+    [sourceId, kind, releaseId, requestId],
   );
   if (inserted.rows[0]) return { request: toRequest(inserted.rows[0]), created: true };
   const waiting = await db.query<Row>(
@@ -111,7 +113,7 @@ export async function queueRequest(
   // Picked up by a worker between the two statements: queue a new one.
   if (!row) {
     if (tries <= 1) throw new QueueBusy();
-    return queueRequest(db, sourceId, releaseId, tries - 1);
+    return queueRequest(db, sourceId, releaseId, requestId, tries - 1);
   }
   return { request: toRequest(row), created: false };
 }

@@ -4,12 +4,16 @@
  * the work through the database and never take the same job.
  */
 
+import { randomUUID } from "node:crypto";
 import { loadWorkerConfig } from "./config.js";
 import { createPool, databaseUrl } from "./db/pool.js";
 import { PostgresStore } from "./db/store.js";
 import { describeFailure } from "./errors.js";
 import { Worker } from "./jobs/worker.js";
 import { Keyring } from "./links.js";
+import { createLogger } from "./observability/log.js";
+import { newRegistry, workerMetrics } from "./observability/metrics.js";
+import { close, listen, opsServer } from "./observability/ops.js";
 
 const crash = (error: unknown) => {
   console.error(describeFailure(error));
@@ -17,8 +21,6 @@ const crash = (error: unknown) => {
 };
 process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
-
-const LEVELS = { trace: 10, debug: 20, info: 30, warn: 40, error: 50, fatal: 60, silent: 100 };
 
 try {
   const config = loadWorkerConfig(process.env);
@@ -28,22 +30,30 @@ try {
     await pool.end();
     throw error;
   });
-  const quiet = LEVELS[config.logLevel] > LEVELS.info;
+  const registry = newRegistry("worker");
+  const id = randomUUID();
   const worker = new Worker({
+    id,
     pool,
     keys,
     store,
     concurrency: config.concurrency,
-    // The same shape as the API's log lines: JSON, one per event.
-    log: (event) => {
-      if (quiet && !String(event.event).endsWith("error") && event.event !== "job-failed") return;
-      process.stdout.write(
-        `${JSON.stringify({ time: Date.now(), worker: worker.id, ...event })}\n`,
-      );
-    },
+    // The same shape as the API's lines, with the worker's ID on each.
+    log: createLogger({ level: config.logLevel, component: "worker", base: { worker: id } }),
+    metrics: workerMetrics(registry),
   });
+  const ops = opsServer({
+    live: () => worker.health().live,
+    ready: () => worker.health().ready,
+    registry,
+  });
+  if (config.metrics.port > 0) {
+    await listen(ops, config.metrics.host, config.metrics.port).catch(async (error) => {
+      await pool.end();
+      throw error;
+    });
+  }
   worker.start();
-  console.log(`Worker ${worker.id} started.`);
 
   let stopping = false;
   const stop = () => {
@@ -51,6 +61,7 @@ try {
     stopping = true;
     worker
       .stop(config.shutdownMs)
+      .then(() => close(ops))
       .then(() => pool.end())
       .then(
         () => process.exit(0),

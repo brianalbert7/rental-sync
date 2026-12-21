@@ -50,6 +50,8 @@ beforeAll(async () => {
     LINK_KEYS: `1:${randomBytes(32).toString("base64")}`,
     API_TOKEN_HASHES: hashToken(token),
     LOG_LEVEL: "silent",
+    // No operations port, unless a test asks for one: tests run side by side.
+    METRICS_PORT: "0",
   };
 });
 
@@ -108,6 +110,43 @@ describe("the built service", () => {
     expect(await exited).toBe(1);
     taken.close();
     expect(output().trim()).toBe("The service stopped on an error (EADDRINUSE).");
+  });
+
+  it("serves metrics on its operations port only, and exits 1 if that port is taken", async () => {
+    const port = await freePort();
+    const metricsPort = await freePort();
+    const { child, exited, output } = run({
+      ...ready,
+      PORT: String(port),
+      METRICS_PORT: String(metricsPort),
+    });
+    await waitForOutput(output, "Listening on 127.0.0.1", child);
+    await fetch(`http://127.0.0.1:${port}/v1/sources`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const ops = `http://127.0.0.1:${metricsPort}`;
+    expect((await fetch(`${ops}/readyz`)).status).toBe(200);
+    const text = await (await fetch(`${ops}/metrics`)).text();
+    expect(text).toContain('rental_sync_build_info{component="api"');
+    expect(text).toContain(
+      'rental_sync_http_requests_total{method="GET",route="/v1/sources",status="200"} 1',
+    );
+    expect(text).toContain("rental_sync_database_up 1");
+    // Never on the port clients use.
+    expect((await fetch(`http://127.0.0.1:${port}/metrics`)).status).toBe(404);
+    child.kill("SIGTERM");
+    expect(await exited).toBe(0);
+
+    const taken = createServer().listen(0, "127.0.0.1");
+    await once(taken, "listening");
+    const second = run({
+      ...ready,
+      PORT: String(await freePort()),
+      METRICS_PORT: String((taken.address() as { port: number }).port),
+    });
+    expect(await second.exited).toBe(1);
+    taken.close();
+    expect(second.output()).toContain("The service stopped on an error (EADDRINUSE).");
   });
 });
 

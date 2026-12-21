@@ -1,6 +1,7 @@
 /** A migrated database, sources with synthetic calendars, and workers to run them. */
 
 import { randomBytes } from "node:crypto";
+import { Writable } from "node:stream";
 import type { Pool } from "pg";
 import { CalendarUnavailable } from "rental-sync";
 import { migrate } from "../../src/db/migrations.js";
@@ -9,8 +10,11 @@ import { PostgresStore } from "../../src/db/store.js";
 import { DEFAULT_RETRIES } from "../../src/jobs/queue.js";
 import { Worker, type WorkerOptions } from "../../src/jobs/worker.js";
 import { Keyring } from "../../src/links.js";
+import { createLogger } from "../../src/observability/log.js";
+import { Registry, workerMetrics } from "../../src/observability/metrics.js";
 import { calendar, stay } from "./contract.js";
 import { freshDatabase } from "./db.js";
+import { secretsOfLink } from "./exposure.js";
 
 /** Nights years ahead, so "today" never reaches them while these tests are kept. */
 export const STAY_1 = stay("stay-1", "2031-05-01", "2031-05-05");
@@ -54,6 +58,23 @@ export async function workerLab() {
   /** What each source's calendar says now: text, or a function for anything else. */
   const feeds = new Map<string, string | (() => Promise<string>)>();
   const reads = new Map<string, number>();
+  /** Every line any of this lab's workers logged, at debug level and up. */
+  let logs = "";
+  const log = createLogger({
+    level: "debug",
+    component: "worker",
+    stream: new Writable({
+      write(chunk, _encoding, done) {
+        logs += chunk;
+        done();
+      },
+    }),
+  });
+  /** Shared by this lab's workers, as one process's would be. */
+  const registry = new Registry();
+  const metrics = workerMetrics(registry);
+  /** Every link given to a source, and its identifying parts: never to be logged. */
+  const secrets: string[] = [];
   let active = new Map<string, number>();
   let mostAtOnce = 0;
 
@@ -83,6 +104,8 @@ export async function workerLab() {
       leaseMs: 3_000,
       // Retries at once in tests, unless a test is about the wait.
       retries: { ...DEFAULT_RETRIES, firstDelayMs: 0 },
+      log,
+      metrics,
       ...more,
     });
     workers.push(made);
@@ -96,6 +119,7 @@ export async function workerLab() {
       link: `https://calendar.example.com/feeds/${id.replace("/", "-")}`,
       ...more,
     });
+    secrets.push(...secretsOfLink(`https://calendar.example.com/feeds/${id.replace("/", "-")}`));
     if (text !== undefined) feeds.set(id, text);
   };
 
@@ -126,6 +150,14 @@ export async function workerLab() {
   return {
     ...database,
     newPool,
+    logs: () => logs,
+    lines: () =>
+      logs
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>),
+    registry,
+    secrets: () => [...secrets, GUEST_UID, "Maria Guest"],
     keys,
     store,
     feeds,

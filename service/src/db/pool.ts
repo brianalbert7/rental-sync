@@ -43,5 +43,12 @@ export function createPool(url: string, options: PoolOptions = {}): pg.Pool {
   // An idle connection that breaks emits an error on the pool. Without a
   // listener that would end the process; the next query reconnects instead.
   pool.on("error", () => {});
+  // So does one that breaks while it is checked out, in a transaction between
+  // two queries: it emits on itself, and with no listener the process would
+  // exit on a database blip. The query that follows fails, and the pool
+  // throws the connection away when it is given back.
+  pool.on("connect", (client) => {
+    client.on("error", () => {});
+  });
   return pool;
 }

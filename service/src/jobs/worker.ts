@@ -28,6 +28,14 @@ import { inTransaction } from "../db/queryable.js";
 import { getSource, readLink, type Source } from "../db/sources.js";
 import { commitBlocks, type PostgresStore, recordAttempt } from "../db/store.js";
 import { type Keyring, LinkUnreadable } from "../links.js";
+import { bounded } from "../observability/bounded.js";
+import { codeOf, type Logger, silentLogger, VERSION } from "../observability/log.js";
+import {
+  type JobEnd,
+  Registry,
+  type WorkerMetrics,
+  workerMetrics,
+} from "../observability/metrics.js";
 import {
   claim,
   DEFAULT_RETRIES,
@@ -43,6 +51,8 @@ import {
 } from "./queue.js";
 
 export interface WorkerOptions {
+  /** Default: a new random one. Given, so the logger can carry it from the start. */
+  readonly id?: string;
   readonly pool: Pool;
   readonly keys: Keyring;
   readonly store: PostgresStore;
@@ -55,8 +65,18 @@ export interface WorkerOptions {
   readonly retries?: RetryPolicy;
   /** How to read a source's calendar. Default: download its link. Tests give synthetic ones. */
   readonly inputFor?: (source: Source, link: string, signal: AbortSignal) => CalendarInput;
-  /** One JSON-ready line per event. Never given a link, a guest or an error's message. */
-  readonly log?: (event: Record<string, unknown>) => void;
+  /** Structured logs. Never given a link, a guest or an error's message. Default: none. */
+  readonly log?: Logger;
+  /** Counters for `/metrics`. Default: kept, but not served. */
+  readonly metrics?: WorkerMetrics;
+  /**
+   * How long one round of housekeeping (heartbeat, reaping, scheduling) may
+   * take before the loop goes on without it. Default 20 s. The loop then keeps
+   * turning, and stays live, while the database is stuck.
+   */
+  readonly housekeepingTimeoutMs?: number;
+  /** How old the last round, or the last reach of the database, may be for the probes. Default 60 s. */
+  readonly healthWindowMs?: number;
   /** For the library's clock and jitter. */
   readonly now?: () => Date;
   readonly random?: () => number;
@@ -73,36 +93,66 @@ class Stopping extends Error {
 }
 
 export class Worker {
-  readonly id = randomUUID();
-  readonly #options: Required<Omit<WorkerOptions, "now" | "random">> &
+  readonly id: string;
+  readonly #options: Required<Omit<WorkerOptions, "now" | "random" | "id">> &
     Pick<WorkerOptions, "now" | "random">;
   readonly #running = new Map<string, { promise: Promise<boolean>; abort: AbortController }>();
   #stopping = false;
   #loop: Promise<void> | null = null;
   #wake: (() => void) | null = null;
+  /** When the loop last went round, and when housekeeping last reached the database. */
+  #loopAt = 0;
+  #databaseAt = 0;
+  #beatAt = 0;
+  readonly #round: () => Promise<void>;
 
   constructor(options: WorkerOptions) {
+    this.id = options.id ?? randomUUID();
     this.#options = {
       concurrency: 4,
       pollMs: 2_000,
       leaseMs: 60_000,
       retries: DEFAULT_RETRIES,
       inputFor: (_source, link, signal) => remoteCalendar(link, { signal, timeoutMs: 15_000 }),
-      log: () => {},
+      log: silentLogger,
+      metrics: workerMetrics(new Registry()),
+      housekeepingTimeoutMs: 20_000,
+      healthWindowMs: 60_000,
       ...options,
+    };
+    this.#round = bounded(() => this.#housekeeping(), this.#options.housekeepingTimeoutMs);
+  }
+
+  /**
+   * For the worker's probes. Live: the loop went round recently, so it is not
+   * stuck. It never waits on the database for longer than the housekeeping
+   * limit, so a slow or unreachable database cannot make it look dead: that
+   * is for readiness. Ready: it reached the database recently and is not
+   * stopping.
+   */
+  health(at = Date.now()): { live: boolean; ready: boolean } {
+    const { pollMs, healthWindowMs, housekeepingTimeoutMs } = this.#options;
+    const window = Math.max(healthWindowMs, 3 * pollMs, housekeepingTimeoutMs + 2 * pollMs);
+    const started = this.#loop !== null;
+    return {
+      live: started && !this.#stopping ? at - this.#loopAt < window : started,
+      ready: started && !this.#stopping && at - this.#databaseAt < window,
     };
   }
 
   /** Runs until `stop`. */
   start(): void {
+    this.#loopAt = Date.now();
     this.#loop ??= (async () => {
+      this.#options.log.info({ event: "worker-started", concurrency: this.#options.concurrency });
       while (!this.#stopping) {
+        this.#loopAt = Date.now();
         try {
-          await this.#housekeeping();
+          await this.#round();
           this.#fill();
         } catch (error) {
           // The database is away, say. Keep going: the next round may work.
-          this.#options.log({ event: "worker-error", code: codeOf(error) });
+          this.#loopError(error);
         }
         if (this.#stopping) break;
         await new Promise<void>((resolve) => {
@@ -125,17 +175,61 @@ export class Worker {
     this.#wake?.();
     // The limit counts from now, housekeeping in progress included.
     const deadline = sleep(timeoutMs).then(() => "late" as const);
-    if ((await Promise.race([this.#loop, deadline])) !== "late") {
+    const finished = async () => {
+      if ((await Promise.race([this.#loop, deadline])) === "late") return false;
       const all = Promise.all([...this.#running.values()].map((job) => job.promise));
-      if ((await Promise.race([all, deadline])) !== "late") return;
+      return (await Promise.race([all, deadline])) !== "late";
+    };
+    if (!(await finished())) {
+      // Cancelled jobs give their work back. A database that does not answer
+      // could still hold one up, so this waits a moment more, not for ever.
+      for (const job of this.#running.values()) job.abort.abort(new Stopping());
+      await Promise.race([
+        Promise.all([...this.#running.values()].map((job) => job.promise)),
+        sleep(2_000),
+      ]);
     }
-    // Cancelled jobs give their work back. A database that does not answer
-    // could still hold one up, so this waits a moment more, not for ever.
-    for (const job of this.#running.values()) job.abort.abort(new Stopping());
+    await this.#leave();
+  }
+
+  /** A clean stop removes the heartbeat at once, so the worker is not counted as alive. */
+  async #leave() {
     await Promise.race([
-      Promise.all([...this.#running.values()].map((job) => job.promise)),
-      sleep(2_000),
+      this.#options.pool.query("delete from workers where id = $1", [this.id]).catch(() => {}),
+      sleep(1_000),
     ]);
+    this.#options.log.info({ event: "worker-stopped" });
+  }
+
+  /**
+   * One line and one count per attempt, once it is saved: built from the
+   * library's `Attempt`, which holds codes and numbers only.
+   */
+  #attempted(attempt: Attempt, log: Logger) {
+    const seconds = (Date.parse(attempt.finishedAt) - Date.parse(attempt.startedAt)) / 1000;
+    const failure = attempt.failure?.code ?? "none";
+    this.#options.metrics.attempts.inc({ result: attempt.result, failure });
+    this.#options.metrics.attemptSeconds.observe({ result: attempt.result }, Math.max(0, seconds));
+    log[attempt.result === "complete" ? "info" : "warn"](
+      {
+        event: "sync-attempt",
+        result: attempt.result,
+        failure: attempt.failure?.code ?? null,
+        ...(attempt.failure?.httpStatus ? { httpStatus: attempt.failure.httpStatus } : {}),
+        issues: attempt.issues,
+        changes: attempt.changes,
+        awaitingApproval: attempt.awaitingApproval,
+        ms: Math.round(seconds * 1000),
+        nextAttemptAt: attempt.nextAttemptAt,
+      },
+      `calendar read: ${attempt.result}`,
+    );
+  }
+
+  #loopError(error: unknown) {
+    const code = codeOf(error);
+    this.#options.metrics.loopErrors.inc({ code });
+    this.#options.log.error({ event: "worker-error", err: error }, "worker round failed");
   }
 
   /** One round, for tests and one-off runs: queue what is due, then run jobs until none are left. */
@@ -150,8 +244,34 @@ export class Worker {
   }
 
   async #housekeeping() {
-    await reap(this.#options.pool, this.#options.retries);
-    await enqueueDue(this.#options.pool);
+    const { pool, metrics } = this.#options;
+    await this.#beat();
+    const reaped = await reap(pool, this.#options.retries);
+    if (reaped > 0) {
+      metrics.reaped.inc(reaped);
+      this.#options.log.warn({ event: "leases-expired", jobs: reaped }, "took back expired jobs");
+    }
+    await enqueueDue(pool);
+    this.#databaseAt = Date.now();
+  }
+
+  /** Every 10 s at most: "this worker is alive", for `rental_sync_workers_alive`. */
+  async #beat() {
+    if (this.#stopping || Date.now() - this.#beatAt < 10_000) return;
+    await this.#options.pool.query(
+      `insert into workers (id, concurrency, version) values ($1, $2, $3)
+       on conflict (id) do update set seen_at = now()`,
+      [this.id, this.#options.concurrency, VERSION.slice(0, 32)],
+    );
+    // A stop that began meanwhile may already have removed the row: a late
+    // write must not bring a stopped worker back to life for 30 s.
+    if (this.#stopping) {
+      await this.#options.pool.query("delete from workers where id = $1", [this.id]);
+      return;
+    }
+    this.#beatAt = Date.now();
+    // Rows of workers that died long ago go, so the table stays small.
+    await this.#options.pool.query("delete from workers where seen_at < now() - interval '1 day'");
   }
 
   /**
@@ -183,10 +303,22 @@ export class Worker {
     try {
       job = await claim(this.#options.pool, this.#options.leaseMs);
     } catch (error) {
-      this.#options.log({ event: "worker-error", code: codeOf(error) });
+      this.#loopError(error);
       return false;
     }
     if (!job) return false;
+    const { log: root, metrics } = this.#options;
+    // Every line about this job carries these, to find them together.
+    const log = root.child({
+      job: job.id,
+      source: job.sourceId,
+      kind: job.kind,
+      try: job.tries,
+      ...(job.requestId ? { request: job.requestId } : {}),
+    });
+    metrics.claimed.inc({ kind: job.kind });
+    metrics.running.inc();
+    const ended = (end: JobEnd) => metrics.ended.inc({ kind: job.kind, end });
     const started = Date.now();
     const heartbeat = setInterval(() => {
       renew(this.#options.pool, job, this.#options.leaseMs).then(
@@ -199,36 +331,38 @@ export class Worker {
       );
     }, this.#options.leaseMs / 3);
     try {
-      const result = await this.#run(job, abort.signal);
-      this.#options.log({
-        event: "job",
-        job: job.id,
-        kind: job.kind,
-        try: job.tries,
-        ...result,
-        ms: Date.now() - started,
-      });
+      const result = await this.#run(job, abort.signal, log);
+      ended("done");
+      if ("released" in result && result.released) metrics.releasesOpened.inc();
+      log.info({ event: "job-done", ...result, ms: Date.now() - started }, "job done");
     } catch (error) {
       if (error instanceof LeaseLost) {
-        this.#options.log({ event: "job-lease-lost", job: job.id, try: job.tries });
+        ended("lease-lost");
+        log.warn({ event: "job-lease-lost" }, "lost the job's lease: wrote nothing more");
       } else if (error instanceof Stopping) {
         await release(this.#options.pool, job).catch(() => {});
-        this.#options.log({ event: "job-released", job: job.id });
+        ended("given-back");
+        log.info({ event: "job-given-back" }, "stopping: gave the job back");
       } else {
         const code = codeOf(error);
-        const status = await retryLater(this.#options.pool, job, code, this.#options.retries, {
+        const next = await retryLater(this.#options.pool, job, code, this.#options.retries, {
           leaseToken: job.leaseToken,
           permanent: error instanceof LinkUnreadable,
         }).catch(() => "lost" as const);
-        this.#options.log({ event: "job-failed", job: job.id, try: job.tries, code, next: status });
+        ended(next === "lost" ? "lease-lost" : next);
+        log[next === "failed" ? "error" : "warn"](
+          { event: "job-failed", err: error, next, ms: Date.now() - started },
+          next === "retry" ? "job failed: will try again" : "job failed",
+        );
       }
     } finally {
       clearInterval(heartbeat);
+      metrics.running.dec();
     }
     return true;
   }
 
-  async #run(job: Job, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async #run(job: Job, signal: AbortSignal, log: Logger): Promise<JobSummary> {
     const { pool, keys, store } = this.#options;
     const stopIfAborted = () => {
       if (signal.aborted) throw signal.reason;
@@ -279,14 +413,14 @@ export class Worker {
           return ok;
         }),
     };
-    const summary = (attempt: Attempt) => ({
+    const summary = (attempt: Attempt): JobSummary => ({
       result: attempt.result,
       changes: attempt.changes,
       awaitingApproval: attempt.awaitingApproval,
       failure: attempt.failure?.code ?? null,
       ...(job.kind === "approve" ? { released: approved && saved !== null } : {}),
     });
-    let outcome: ReturnType<typeof summary> | null = null;
+    let outcome: JobSummary | null = null;
     const history: HistoryStore = {
       // The job is due by being taken: a person asked, or the schedule did.
       state: async (id) => {
@@ -299,9 +433,10 @@ export class Worker {
           stopIfAborted();
           if (!(await holdLease(db, job))) throw new LeaseLost();
           await recordAttempt(db, attempt);
-          outcome = summary(attempt);
-          await finish(db, job, outcome);
-        }),
+          const summed = summary(attempt);
+          const released = await finish(db, job, summed);
+          outcome = job.kind === "approve" ? { ...summed, released } : summed;
+        }).then(() => this.#attempted(attempt, log)),
       recent: (id, limit) => store.recent(id, limit),
     };
 
@@ -346,6 +481,17 @@ export class Worker {
   }
 }
 
+/** What a job's outcome says, in the database and in its log line. */
+export type JobSummary =
+  | {
+      readonly result: Attempt["result"];
+      readonly changes: number;
+      readonly awaitingApproval: number;
+      readonly failure: string | null;
+      readonly released?: boolean;
+    }
+  | { readonly skipped: "disabled" };
+
 /**
  * Whether a release the planner proposes now is the one a person approved.
  * The approved ID names the release as it was stored when they looked. The
@@ -380,10 +526,4 @@ function aborted(signal: AbortSignal): Promise<never> {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
-/** A code that is safe to store and log: never an error's message. */
-export function codeOf(error: unknown): string {
-  if (error instanceof LinkUnreadable) return "link-unreadable";
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === "string" && /^[A-Za-z0-9_-]{2,40}$/.test(code)) return code;
-  return "error";
-}
+export { codeOf };

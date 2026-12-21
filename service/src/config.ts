@@ -12,6 +12,14 @@ export interface Config {
   /** How long a stop may take before the process gives up and exits with an error. */
   readonly shutdownMs: number;
   readonly logLevel: LogLevel;
+  readonly metrics: MetricsConfig;
+}
+
+/** The operations port: probes and `/metrics`. Never exposed to clients. */
+export interface MetricsConfig {
+  readonly host: string;
+  /** 0: no operations port. */
+  readonly port: number;
 }
 
 const LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"] as const;
@@ -29,6 +37,7 @@ export function loadConfig(env: Env): Config {
     port: whole(env, "PORT", 3000, 1, 65_535),
     shutdownMs: whole(env, "SHUTDOWN_TIMEOUT_MS", 10_000, 1, 120_000),
     logLevel: level(env.LOG_LEVEL),
+    metrics: metrics(env, 9464),
   };
 }
 
@@ -37,6 +46,7 @@ export interface WorkerConfig {
   readonly concurrency: number;
   readonly shutdownMs: number;
   readonly logLevel: LogLevel;
+  readonly metrics: MetricsConfig;
 }
 
 export function loadWorkerConfig(env: Env): WorkerConfig {
@@ -44,6 +54,15 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     concurrency: whole(env, "WORKER_CONCURRENCY", 4, 1, 64),
     shutdownMs: whole(env, "SHUTDOWN_TIMEOUT_MS", 10_000, 1, 120_000),
     logLevel: level(env.LOG_LEVEL),
+    // Its own default, so an API and a worker on one machine do not collide.
+    metrics: metrics(env, 9465),
+  };
+}
+
+function metrics(env: Env, fallback: number): MetricsConfig {
+  return {
+    host: text(env, "METRICS_HOST", "127.0.0.1"),
+    port: whole(env, "METRICS_PORT", fallback, 0, 65_535),
   };
 }
 

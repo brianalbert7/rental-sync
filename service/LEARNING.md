@@ -2,7 +2,7 @@
 
 How the service is built and why, what it costs, what can go wrong, and the ideas an interviewer may ask about. It grows with each milestone. The library's own decisions are in [ARCHITECTURE.md](../ARCHITECTURE.md); this guide refers to them by number.
 
-**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue.**
+**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability.**
 
 ## 1. The shape
 
@@ -299,7 +299,73 @@ Each row is a test, and the crash rows also run against the built worker process
 
 On SIGTERM a worker stops taking jobs and waits for those running. Any still running after `SHUTDOWN_TIMEOUT_MS` are cancelled and **given back untouched**: back to `queued`, the try not counted, nothing recorded. If a newer request of the same kind is already waiting, the job is marked `done` with `replaced: true`, since the newer one will do its work. (A newer request that arrives in the very moment the job is given back trips the unique index on waiting jobs; the worker then looks again, and hands over.) The limit counts from the signal, housekeeping included; after it, a worker waits two more seconds at most for cancelled jobs to give their work back.
 
-## 6. Failure scenarios
+## 6. Milestone 4: observability
+
+Observability answers three questions about a running system without a debugger: **is it working** (probes), **how well** (metrics), and **what happened to this one thing** (logs). The [README](README.md#operations) lists every probe, log field, metric and alert. This chapter is about why they look as they do.
+
+### Structured logs, and why they are safe
+
+Every line is one JSON object with the same base fields in both processes (`service`, `component`, `version`, `time`, `level`, `event`), written by pino. JSON because log platforms filter on fields: `event="sync-attempt" and result!="complete"` is a query, while a sentence is a regular expression. pino because it is what Fastify already uses, and it is fast: it writes one string and does no formatting in the process.
+
+The important decision is **what may go into a line**. The service handles calendar links, which are credentials, and calendars, which name guests. So lines are built field by field from things that are safe by construction: source IDs, job IDs, codes, counts and durations. The `sync-attempt` line is built from the library's `Attempt`, which holds nothing else. Errors are logged by class and code only: an error's message is not known to be safe, because a network error names the URL it failed on, and the URL is the secret.
+
+pino's redaction list (`link`, `url`, `token`, `summary`, `uid`, `headers` and more) is a **second guard**: it replaces those fields if a future change ever logs one. It is not the reason the logs are safe, because it only catches fields by name: a link inside a message, or under a new name, would pass. Safety comes from what is written; tests check it. Every worker test and every API test ends by searching its logs for the links, tokens and guest name it planted.
+
+**Interview angle: why not log everything and scrub it later?** Because scrubbing is pattern matching against secrets you cannot list in advance, and logs are copied to places you do not control within seconds. Writing only what is known to be safe is a rule a reviewer can check line by line.
+
+### Following one request across processes
+
+A client calls the API; minutes later a worker reads the calendar. To see both as one story, the request's ID travels with the job: the API stores it on the `sync_requests` row, and the worker puts it on every line about that job. A client may send its own `x-request-id`, which joins the service's lines to the client's own logs, but only if it is short and plain: a header is input, and an unchecked one would be a way to write anything, a link say, into the logs.
+
+This is the core idea of distributed tracing, done with one column. Full tracing (OpenTelemetry, spans, a collector) would add timing for each step. It is worth it when a request crosses many services; here it crosses two, and the request ID answers the question that matters: what happened to this request.
+
+### Liveness, readiness, and why they differ
+
+| Probe | Question | If it fails, the platform... | So it must not check |
+|---|---|---|---|
+| Liveness `/healthz` | Is this process broken in a way only a restart fixes? | restarts it | the database: a restart does not fix a database, and restarting every copy at once makes an outage worse |
+| Readiness `/readyz` | Can this process do useful work right now? | stops sending it traffic, and waits | anything another process is responsible for |
+
+The API is ready when the database answers within 2 s with the right migrations, and stops being ready the moment it starts to shut down, so a platform moves traffic away while requests drain. A worker has no traffic to stop, but its readiness still says something: it reached the database in the last minute. Its liveness is more interesting: its loop records each round, and if a round has not started for a minute, the loop is stuck, which only a restart fixes. For that to mean "stuck" and not "the database is slow", the loop never waits on the database for more than 20 s: housekeeping that takes longer is left to finish on its own, and the loop goes round without it.
+
+**A deliberate change from the plan.** The plan had the API's `/readyz` also check that a worker is alive. That would be wrong: with no workers, the API can still answer and queue requests, and taking it out of service would turn "calendars are not being read" into "nothing works". Workers being down is a condition to *alert* on (`rental_sync_workers_alive == 0`), not a reason to refuse traffic. Readiness is about this process only.
+
+The test for readiness takes the database away for real: a TCP proxy between the pool and Postgres is cut, `/readyz` turns 503 within the 10 s the plan asked for (in practice within a few seconds), liveness stays 200, and when the proxy comes back `/readyz` is 200 again with no restart.
+
+**A bug that test found.** Cutting the database while a transaction held a connection, between two of its queries, crashed the process. node-postgres reports a broken connection as an `error` event on the connection; while it sits in the pool the pool listens for that, but while checked out nothing did, and an `error` event with no listener is an uncaught exception. In production that would turn a brief database blip into every API and worker process exiting. Now every connection gets a listener when the pool creates it; the next query on it fails normally, and the pool discards it. A test cuts the connection in exactly that gap.
+
+### Time limits the client enforces
+
+Postgres's `statement_timeout` is enforced by the server. When the network stalls (packets dropped rather than refused) or no connection can be had, nothing answers at all, and a query can wait for minutes until TCP gives up. So everything that must answer quickly (readiness, the state gauges, `/v1/status`, a worker's housekeeping) also has a limit enforced in the process. A promise cannot be cancelled, so the stuck query is left to finish on its own; to keep it from holding one more connection at every scrape until the pool runs dry, a stuck reading is not started again until it ends (`bounded` in `observability/bounded.ts`).
+
+**Found by the review.** The first version relied on `statement_timeout` alone, and the tests cut the database by resetting connections, which fails fast. The reviewer made a proxy that stops forwarding instead: `/metrics` hung, and with it every process metric, and `rental_sync_database_up` never turned 0, so the alert on it could not fire. The test now stalls the network that way.
+
+### Metrics: counters per process, state from the database
+
+Two kinds of number, collected two ways:
+
+- **What a process did**: requests answered, attempts made, jobs claimed. Each process counts its own in memory, and Prometheus adds them up across processes. They are counters (only go up; Prometheus computes rates) and histograms (how long things took, in buckets, so percentiles can be computed across all processes).
+- **What the state is**: sources by freshness, nights held, releases waiting, queue depth, live workers. No single process knows these, and with ten workers, ten processes would each know a tenth. So the API reads them from Postgres when Prometheus scrapes, in one read-only transaction with a 2 s limit. Every gauge in one scrape shares that one reading, so they agree with each other.
+
+If the database does not answer, `rental_sync_database_up` is 0 and the state gauges are **absent**, not zero. "0 workers alive" and "I could not count the workers" are different facts, and an alert on the first should not fire on the second. (prom-client's own gauges always show a value, so these are small hand-written metric objects instead.)
+
+The worker counts outcomes the way the logs name them: a calendar failure is an attempt `result="unavailable"` with its `failure` code, while the service's own failures are `rental_sync_jobs_ended_total{end="retry"|"failed"}`. The two-kinds-of-failure split from milestone 3 shows up again here, because they need different responses: one is a site's problem, the other is ours.
+
+**Interview angle: cardinality.** Every distinct set of label values is a separate time series that Prometheus stores. A label holding a URL would make a new series for every URL ever requested: a scanner probing random paths would fill the server's memory. So routes are labelled by pattern, unknown URLs as `unmatched`, and nothing has a label more varied than a source ID. The tests request a URL with a link in it and check that the metrics hold neither the URL nor the link.
+
+**Interview angle: pull or push?** Prometheus pulls: it scrapes each process. That needs each process reachable, but a process that has died simply stops answering, which is itself a signal. Push (StatsD, OpenTelemetry's push mode) suits short jobs that end before a scrape. These processes run for days, so pull is the simpler fit.
+
+### A separate port for operations
+
+Probes and metrics are served on `METRICS_PORT`, not the API's port, in both processes, with plain `node:http`: three fixed routes, no parameters, no body. The API port faces clients; the operations port faces the platform and Prometheus, inside the private network. Metrics name source IDs, which is fine inside but not something to publish, and a second port lets a network policy keep them apart without the API needing a second kind of credential. The worker, which serves no clients, gets probes and metrics the same way.
+
+### What is not here, on purpose
+
+- **Tracing with spans.** The request ID covers what two processes need. OpenTelemetry would be the next step with more services.
+- **A log shipper or dashboards.** Logs go to standard output and metrics to a port: what to collect them with is the platform's choice (milestone 5 runs Prometheus locally in Docker Compose).
+- **Alerts as configuration.** The README lists the rules in PromQL; loading them into Alertmanager is deployment, which is not done here.
+
+## 7. Failure scenarios
 
 | What happens | What the service does | Tested |
 |---|---|---|
@@ -348,6 +414,16 @@ On SIGTERM a worker stops taking jobs and waits for those running. Any still run
 | A newer request arrives in the very moment a job is given back | The job hands over to it, and does not stay taken | yes |
 | A source is removed just as a worker saves for it | No deadlock: both lock the source first | yes |
 | Recording fails after an approved release was saved | The retry still reports `released: true` | yes |
+| The network to the database stalls (nothing refused, nothing answered) | `/metrics` and `/v1/status` still answer within 2 s, saying the database is away; a stuck reading holds one connection, not one per scrape | yes, through a proxy that stops forwarding |
+| The database is stuck while a worker runs | The worker stays live (its loop turns) but not ready | yes |
+| The API starts to shut down | Its operations-port `/readyz` turns 503 at once | yes |
+| The database goes away | `/readyz` 503 within seconds, liveness stays 200, `database_up` 0 and the state gauges absent; all back without a restart | yes, through a proxy that is cut |
+| A connection drops in the middle of a transaction | The next query fails; the pool discards the connection; the process carries on | yes (it used to exit) |
+| A worker's loop hangs | Its `/healthz` turns 503 after a minute, and the platform restarts it | yes |
+| A worker stops cleanly | Its heartbeat row is removed at once, so it is not counted as alive | yes, with the built process |
+| A request ID with a link in it | Replaced with a new one: never logged | yes |
+| A request for an unknown URL | Counted as `route="unmatched"`: no new series per URL | yes |
+| A link, a token or a guest's name reaching a log | The check that ends every API and worker test fails | yes |
 | Too many test files at once | Was Postgres error 53300, too many connections; the tests now run four files at a time | yes |
 
 ## Ready for a cloud
@@ -357,13 +433,13 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 - **Config in the environment**, so a platform's settings and secret store can supply it.
 - **No state in the process.** Everything will live in Postgres, so any number of copies can run and any can be stopped.
 - **Logs to standard output** as JSON lines (from milestone 2), which every platform collects.
-- **Health endpoints and SIGTERM handling** for the platform's probes and deploys.
+- **Health endpoints and SIGTERM handling** for the platform's probes and deploys, and **metrics** on an operations port for Prometheus (milestone 4).
 - **Migrations as their own command** (milestone 1), run once per release, not by every process at start, where two copies would race.
 - **Plain Postgres**, no extensions, so a managed database works.
 
 A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their costs.
 
-## 7. Questions to practise
+## 8. Questions to practise
 
 1. Why should `/healthz` not check the database? What should?
 2. What happens to in-flight requests during a rolling deploy, and how does a service avoid dropping them?
@@ -396,3 +472,11 @@ A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their
 29. What is jitter for? What happens without it after a database restart?
 30. When is a database a good enough queue, and when would you reach for something else?
 31. How would you prove that a crash can never open a blocked night?
+32. What is the difference between liveness and readiness? Why must liveness not check the database?
+33. Should an API's readiness depend on its workers? What would happen if it did?
+34. Why build log lines from known-safe fields instead of scrubbing secrets out of them?
+35. What is metric cardinality, and how could one careless label take Prometheus down?
+36. Why read gauges like queue depth from the database instead of counting them in each worker?
+37. Why report a gauge as absent rather than zero when it cannot be read?
+38. How does a request ID let you follow a request across processes? Why check one that a client sends?
+39. Why can an `error` event crash a Node process, and how did it nearly crash this one on a database blip?

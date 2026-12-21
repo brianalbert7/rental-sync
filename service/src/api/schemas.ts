@@ -411,3 +411,36 @@ export const ConflictList = Type.Object({ items: Type.Array(Conflict) });
 // ——— Health ———
 
 export const Health = Type.Object({ status: Type.Literal("ok") });
+
+const Count = Type.Integer({ minimum: 0 });
+const ByKind = Type.Object({ sync: Count, approve: Count });
+
+export const Status = Type.Object(
+  {
+    workersAlive: Type.Integer({
+      minimum: 0,
+      description: "Workers that wrote their heartbeat in the last 30 s. 0 means nothing is read.",
+    }),
+    jobs: Type.Object({
+      queued: ByKind,
+      running: ByKind,
+      oldestReadySeconds: Type.Number({
+        minimum: 0,
+        description: "How long the oldest job that could run has waited.",
+      }),
+    }),
+    sources: Type.Object(
+      {
+        current: Count,
+        incomplete: Count,
+        stale: Count,
+        "never-read": Count,
+        disabled: Count,
+      },
+      { description: "Enabled sources by freshness, and how many are disabled." },
+    ),
+    nightsHeld: Type.Integer({ minimum: 0, description: "From today (UTC) on, all sources." }),
+    releasesWaiting: Count,
+  },
+  { $id: "Status" },
+);

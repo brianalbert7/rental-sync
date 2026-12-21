@@ -829,11 +829,13 @@ describe("logs", () => {
       ["GET", "/v1/sources", 401],
     ]);
     expect(requests[0]).toEqual({
-      level: 30,
-      time: expect.any(Number),
-      pid: expect.any(Number),
-      hostname: expect.any(String),
-      reqId: expect.any(String),
+      level: "info",
+      time: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      service: "rental-sync-service",
+      component: "api",
+      version: expect.any(String),
+      event: "request",
+      request: expect.any(String),
       method: "POST",
       route: "/v1/properties/:propertyId/sources",
       status: 201,

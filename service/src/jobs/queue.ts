@@ -20,6 +20,8 @@ export interface Job {
   readonly tries: number;
   /** The fencing token: every write checks that the lease is still this one. */
   readonly leaseToken: string;
+  /** The API request that queued it; null if the schedule did. */
+  readonly requestId: string | null;
 }
 
 /**
@@ -62,6 +64,7 @@ export async function claim(pool: Pool, leaseMs: number): Promise<Job | null> {
       release_id: string | null;
       tries: number;
       lease_token: string;
+      request_id: string | null;
     }>(
       `with next as (
          select q.id from sync_requests q
@@ -76,7 +79,7 @@ export async function claim(pool: Pool, leaseMs: number): Promise<Job | null> {
          lease_until = now() + $1 * interval '1 millisecond',
          started_at = coalesce(j.started_at, now())
        from next where j.id = next.id
-       returning j.id, j.source_id, j.kind, j.release_id, j.tries, j.lease_token`,
+       returning j.id, j.source_id, j.kind, j.release_id, j.tries, j.lease_token, j.request_id`,
       [leaseMs],
     );
     const row = rows[0];
@@ -88,6 +91,7 @@ export async function claim(pool: Pool, leaseMs: number): Promise<Job | null> {
       releaseId: row.release_id,
       tries: row.tries,
       leaseToken: row.lease_token,
+      requestId: row.request_id,
     };
   } catch (error) {
     if ((error as { code?: string }).code === "23505") return null;
@@ -128,16 +132,22 @@ export async function holdLease(db: Queryable, job: Job): Promise<boolean> {
 }
 
 /** Inside the transaction that held the lease: the job is done. */
-export async function finish(db: Queryable, job: Job, outcome: unknown): Promise<void> {
-  // A release opened by an earlier try of this job stays reported as opened.
-  await db.query(
+/**
+ * Ends the job with its outcome. Returns whether the job opened a release, in
+ * this try or an earlier one, whose save was kept although that try failed
+ * afterwards: so it is counted and logged once, by the try that finishes.
+ */
+export async function finish(db: Queryable, job: Job, outcome: unknown): Promise<boolean> {
+  const { rows } = await db.query<{ released: boolean }>(
     `update sync_requests set status = 'done', finished_at = now(),
        outcome = $3::jsonb || case when (outcome->>'released')::boolean
          then '{"released":true}'::jsonb else '{}'::jsonb end,
        lease_token = null, lease_until = null
-     where id = $1 and lease_token = $2`,
+     where id = $1 and lease_token = $2
+     returning coalesce((outcome->>'released')::boolean, false) as released`,
     [job.id, job.leaseToken, JSON.stringify(outcome)],
   );
+  return rows[0]?.released ?? false;
 }
 
 export interface RetryPolicy {

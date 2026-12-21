@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { migrate } from "../src/db/migrations.js";
@@ -30,7 +31,7 @@ const HANG = `
 
 const STAY = stay("held", "2031-05-01", "2031-05-05");
 
-async function setup() {
+async function setup(metricsPort = 0) {
   const { pool, url } = await freshDatabase();
   await migrate(pool);
   const key = randomBytes(32);
@@ -62,6 +63,7 @@ async function setup() {
         DATABASE_URL: url,
         LINK_KEYS: `1:${key.toString("base64")}`,
         SHUTDOWN_TIMEOUT_MS: "300",
+        METRICS_PORT: String(metricsPort),
       },
     },
   );
@@ -79,7 +81,44 @@ async function setup() {
   return { pool, keys, store, child, exited, before, output: () => output };
 }
 
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  server.close();
+  return port;
+}
+
 describe("the built worker", () => {
+  it("answers its probes and serves its metrics while it works, and leaves the live count when stopped", async () => {
+    const port = await freePort();
+    const { pool, child, exited, output } = await setup(port);
+    const ops = `http://127.0.0.1:${port}`;
+    expect((await fetch(`${ops}/healthz`)).status).toBe(200);
+    expect((await fetch(`${ops}/readyz`)).status).toBe(200);
+    const text = await (await fetch(`${ops}/metrics`)).text();
+    expect(text).toContain('rental_sync_build_info{component="worker"');
+    expect(text).toContain('rental_sync_jobs_claimed_total{kind="sync"} 1');
+    expect(text).toContain("rental_sync_jobs_running 1");
+    const alive = "select count(*)::int as n from workers";
+    expect((await pool.query(alive)).rows[0].n).toBe(1);
+
+    child.kill("SIGTERM");
+    expect((await exited).code).toBe(0);
+    expect((await pool.query(alive)).rows[0].n).toBe(0);
+    // Its log: JSON lines, each with the worker's ID, and nothing about the link.
+    const lines = output()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(lines.map((line) => line.event)).toEqual(
+      expect.arrayContaining(["worker-started", "job-given-back", "worker-stopped"]),
+    );
+    expect(new Set(lines.map((line) => line.worker)).size).toBe(1);
+    expect(lines.every((line) => line.component === "worker")).toBe(true);
+    expect(output()).not.toContain("calendar.example.com");
+  });
+
   it("killed outright in the middle of a read, leaves every night held, and its job is taken again", async () => {
     const { pool, keys, store, child, exited, before } = await setup();
     child.kill("SIGKILL");

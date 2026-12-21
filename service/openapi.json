@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rental Sync service",
-    "version": "0.1.0",
+    "version": "0.4.0",
     "description": "A reference service for the Rental Sync library, for synthetic calendars only. It never promises real-time sync, or that double bookings cannot happen: sites refresh their calendars on their own schedule."
   },
   "components": {
@@ -2493,6 +2493,128 @@
           },
           "404": {
             "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "summary": "The service at a glance, for an operator",
+        "tags": ["health"],
+        "description": "Live workers, the queue, and sources by freshness, read from the database: the same numbers as the gauges on the operations port's `/metrics`.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["workersAlive", "jobs", "sources", "nightsHeld", "releasesWaiting"],
+                  "properties": {
+                    "workersAlive": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Workers that wrote their heartbeat in the last 30 s. 0 means nothing is read."
+                    },
+                    "jobs": {
+                      "type": "object",
+                      "required": ["queued", "running", "oldestReadySeconds"],
+                      "properties": {
+                        "queued": {
+                          "type": "object",
+                          "required": ["sync", "approve"],
+                          "properties": {
+                            "sync": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "approve": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "running": {
+                          "type": "object",
+                          "required": ["sync", "approve"],
+                          "properties": {
+                            "sync": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "approve": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "oldestReadySeconds": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "How long the oldest job that could run has waited."
+                        }
+                      }
+                    },
+                    "sources": {
+                      "type": "object",
+                      "required": ["current", "incomplete", "stale", "never-read", "disabled"],
+                      "properties": {
+                        "current": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "incomplete": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "stale": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "never-read": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "disabled": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "description": "Enabled sources by freshness, and how many are disabled."
+                    },
+                    "nightsHeld": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "From today (UTC) on, all sources."
+                    },
+                    "releasesWaiting": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready to take requests.",
             "content": {
               "application/problem+json": {
                 "schema": {
