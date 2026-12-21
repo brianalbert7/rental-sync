@@ -22,7 +22,7 @@
 | Stays copied by hand between sites | Tested: each copy stays its own block. Linking them is not built |
 | Release workflow, API and privacy checks | The checks run in CI. The release workflow is rehearsed locally, never run on GitHub |
 | Interactive demo | Done: `npm run demo` |
-| Reference service (`service/`) | Started: a skeleton that starts, answers `/healthz` and stops cleanly. No storage or API yet |
+| Reference service (`service/`) | Milestone 1 of 8: starts and stops cleanly, Postgres storage with migrations and encrypted links, tested against a real Postgres. No API yet |
 
 ## Known limits
 

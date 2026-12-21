@@ -2,7 +2,7 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 0 of 8, a skeleton.** It starts, answers `/healthz`, and stops cleanly. It stores nothing and reads no calendars yet. Do not give it real calendar links: they are credentials, and it is not built or reviewed for them.
+> **Status: milestone 1 of 8.** It starts, answers `/healthz` and stops cleanly, and it has Postgres storage with migrations and encrypted calendar links. It has no API and reads no calendars yet. Do not give it real calendar links: it is built and tested for synthetic calendars only.
 
 ## What it will be
 
@@ -39,8 +39,19 @@ npm run build && npm start     # http://127.0.0.1:3000/healthz
 | `HOST` | `127.0.0.1` | Where to listen. `0.0.0.0` only inside a container |
 | `PORT` | `3000` | |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | How long a stop may take before the process exits with an error |
+| `DATABASE_URL` | | `postgres://…`, for `migrate` and `reencrypt` so far. Never printed |
+| `LINK_KEYS` | | Keys for calendar links: `1:<base64>,2:<base64>`, each 32 bytes from `openssl rand -base64 32`. New links use the highest version. Never printed |
 
 A bad value stops the process at once with a message that names the variable, never its value.
+
+| Command | Does |
+|---|---|
+| `npm run migrate` | Applies the migrations in `migrations/` that the database has not had, each in its own transaction. Run it once per release, before starting the new version |
+| `npm run reencrypt` | After a new key is added to `LINK_KEYS`, encrypts every link with it. Then the old key can be removed |
+
+## Tests
+
+They run against a real Postgres. With Docker running, the tests start a throwaway Postgres 17 container themselves and remove it afterwards. Or set `TEST_DATABASE_URL` to a server you can throw away: the tests create and drop databases in it. `TEST_POSTGRES_IMAGE` picks another image.
 
 `npm run verify` type-checks, builds and tests, including the built process itself. Linting runs from the root (`npm run lint`), with the library's settings, in the library's CI.
 

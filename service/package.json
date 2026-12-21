@@ -13,14 +13,18 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/main.js",
-    "verify": "npm run typecheck && npm run build && npm test"
+    "verify": "npm run typecheck && npm run build && npm test",
+    "migrate": "node dist/migrate.js",
+    "reencrypt": "node dist/reencrypt.js"
   },
   "dependencies": {
     "fastify": "5.12.9",
+    "pg": "8.23.1",
     "rental-sync": "file:.."
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
