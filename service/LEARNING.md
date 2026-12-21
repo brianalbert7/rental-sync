@@ -64,7 +64,8 @@ The entry point (`main.ts`) is a file of its own, so importing the server in a t
 |---|---|---|
 | A setting is missing or wrong | Exits 1 before listening, naming the setting | yes |
 | The port is taken | Exits 1 with the error code only (`EADDRINUSE`), since messages may hold secrets | yes, with the built process |
-| An error nothing caught | Exits 1 with the code only, never the message or stack | the printing is; the crash itself is not |
+| An error nothing caught, thrown or rejected | Exits 1 with the code only, never the message or stack | yes, with the built process and a message holding a link |
+| SIGTERM with an idle keep-alive connection open | Exits 0 at once instead of waiting for the connection to time out | yes, with the built process |
 | SIGTERM with no requests | Exits 0 | yes, also with the built process |
 | Several SIGTERMs, or SIGTERM and SIGINT | Stops once, and is not cut short | yes |
 | SIGTERM during a request | New connections are refused, the request finishes, its connection closes with the answer, and the process exits 0 | yes |

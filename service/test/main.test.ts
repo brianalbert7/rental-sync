@@ -2,7 +2,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ConfigError } from "../src/config.js";
@@ -18,8 +18,12 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-function run(env: Record<string, string>) {
-  const child = spawn(process.execPath, [MAIN], { env: { PATH: process.env.PATH ?? "", ...env } });
+/** `preload` runs first, in the same process, as Node's `--import` does it. */
+function run(env: Record<string, string>, preload?: string) {
+  const args = preload ? ["--import", `data:text/javascript,${encodeURIComponent(preload)}`] : [];
+  const child = spawn(process.execPath, [...args, MAIN], {
+    env: { PATH: process.env.PATH ?? "", ...env },
+  });
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
@@ -48,6 +52,23 @@ describe("the built service", () => {
     expect(await exited).toBe(0);
   });
 
+  it("exits 0 on SIGTERM soon, also with an idle keep-alive connection open", async () => {
+    const port = await freePort();
+    const { child, exited, output } = run({ PORT: String(port) });
+    await waitForOutput(output, "Listening on 127.0.0.1", child);
+    // A client that keeps its connection open after an answer, as browsers and
+    // load balancers do. Node would otherwise wait up to 72 s for it.
+    const socket = connect(port, "127.0.0.1");
+    await once(socket, "connect");
+    socket.write("GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
+    await once(socket, "data");
+    const started = Date.now();
+    child.kill("SIGTERM");
+    expect(await exited).toBe(0);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    socket.destroy();
+  });
+
   it("exits 1 on a bad setting, naming it but not its value", async () => {
     const { exited, output } = run({ PORT: "s3cret-looking-value" });
     expect(await exited).toBe(1);
@@ -63,6 +84,26 @@ describe("the built service", () => {
     expect(await exited).toBe(1);
     taken.close();
     expect(output().trim()).toBe("The service stopped on an error (EADDRINUSE).");
+  });
+});
+
+describe("an error that nothing caught", () => {
+  const link = "https://calendar.example.com/s3cret-token/private.ics";
+
+  // Thrown or rejected after the service has started, from outside its code,
+  // with a message that holds a calendar link, as a library error one day might.
+  it.each([
+    ["a thrown error", `setTimeout(() => { throw new Error("read ${link}") }, 300)`],
+    ["a rejected promise", `setTimeout(() => { Promise.reject(new Error("read ${link}")) }, 300)`],
+  ])("ends the process with code 1 and prints neither message nor stack: %s", async (_, code) => {
+    const port = await freePort();
+    const { exited, output } = run({ PORT: String(port) }, code);
+    expect(await exited).toBe(1);
+    expect(output()).toContain("Listening on");
+    expect(output()).toContain("The service stopped on an error.");
+    expect(output()).not.toContain("s3cret-token");
+    expect(output()).not.toContain("calendar.example.com");
+    expect(output()).not.toMatch(/\bat \S+ \(|\.js:\d+/);
   });
 });
 
