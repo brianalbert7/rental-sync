@@ -17,10 +17,10 @@ Run everything with `npm run verify`. Last run 17 December 2026 on macOS with No
 | `npm audit` | 0 vulnerabilities |
 | Tests on Node 24.24 (by hand) | Pass |
 | Release rehearsed in a separate clone, staged to a made-up npm server on this machine (by hand) | Pass |
-| CI on GitHub, Linux with Node 22 and 24 | Pass for what is on `main` there; later local commits have not run yet |
+| CI on GitHub, Linux with Node 22 and 24 | Pass, for each push to `main` |
 | Release workflow on GitHub | **Not run yet** |
 | Public Google holiday calendar, downloaded twice (by hand) | Pass: 317 events, same IDs both times |
-| Real Airbnb and Vrbo calendars | **Not tested yet** |
+| Real Airbnb and Vrbo calendars, read by hand with `inspect-feed` (owner's permission, nothing saved in this repository) | Read completely, no problems reported. Daily reads continue |
 
 ## Required cases
 

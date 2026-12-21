@@ -2,7 +2,7 @@
 
 Keeps vacation rental calendars (iCalendar, `.ics`) in step between sites, without ever quietly reopening a night.
 
-> **Status: Phase 4 of 5, ready to release but not released.** It reads feeds, plans changes, reports conflicts and writes calendars for other sites. It has not been run against a real Airbnb or Vrbo calendar, and is not published to npm. See [STATUS.md](STATUS.md).
+> **Status: Phase 5 of 5 started, not released.** It reads feeds, plans changes, reports conflicts and writes calendars for other sites. Real Airbnb and Vrbo calendars are now being read once a day, with the owner's permission, to see how they behave over time; that is not finished, so nothing here depends on it yet. It is not published to npm and not used by any application. See [STATUS.md](STATUS.md).
 
 ## The problem
 
@@ -24,6 +24,7 @@ Rental Sync follows one rule: **new nights are blocked at once, but a night is r
 - Writes a calendar for each other site, with dates only, and stops loops between sites
 - Retries, keeps history, and says when a calendar has gone stale
 - Stores everything in memory, in SQLite, or in your own database
+- `npm run inspect-feed` describes a real calendar on your own machine without printing the link or guest details
 
 [STATUS.md](STATUS.md) lists what is missing, and [what it does not do](#what-it-does-not-do) is below.
 
@@ -157,6 +158,8 @@ The first skips our own events when they come back. The second marks blocks that
 - **It is not real-time.**
 - **It does not know what is a booking.** Feeds also contain owner blocks and preparation days. An event means "unavailable", nothing more.
 - **It cannot always tell a copy from a real booking.** See [decision 18](ARCHITECTURE.md#18-copies-under-new-ids-are-marked-not-ignored). Both are reported.
+- **It does not know that two events are the same stay.** A booking on one site and an owner's hand-made copy on another are two blocks, and each keeps its nights until its own release is approved. Leave `echoes` off while you copy by hand: it can mark the real booking as the copy.
+- **It cannot break a loop it is not part of.** Two sites that import each other directly, and both pass on what they import, keep a cancelled stay closed by themselves. Only removing a link ends it.
 - **It does not serve web pages or run by itself.** Your application supplies the timer, the links and the approval screen.
 - **It does not expand repeating events.** They are reported, and stop releases, but only the first dates are blocked.
 - **It keeps no guest details.** Names, summaries and descriptions are never returned or put in error messages. An event's ID is kept, because identity depends on it.
@@ -176,7 +179,7 @@ npm ci
 npm run verify
 ```
 
-`verify` runs lint, type checks, tests with coverage, builds the demo, compares the public API with `api.txt`, compiles the examples above, installs the packed package into an empty project, and looks for private data. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
+`verify` runs lint, type checks, tests with coverage (including a made-up booking site served over local HTTPS, which books, blocks, imports, copies and fails like a real one), builds the demo, compares the public API with `api.txt`, compiles the examples above, installs the packed package into an empty project, and looks for private data. Never commit a real calendar or feed link: the link is a password to the calendar. Git ignores `.ics` files outside `test/fixtures` and everything in `private/`.
 
 ## More
 

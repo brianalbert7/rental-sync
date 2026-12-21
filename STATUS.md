@@ -1,6 +1,6 @@
 # Status
 
-**16 December 2026. Phase 4 prepared; nothing on npm. Two Phase 2 items and all provider behaviour wait for real Airbnb and Vrbo feeds.**
+**20 December 2026. Phase 5 started; nothing on npm. Real Airbnb and Vrbo feeds are read once a day for at least a week before any provider behaviour is relied on.**
 
 | Feature | State |
 |---|---|
@@ -18,13 +18,15 @@
 | Provider adapters | Not started: needs real feeds |
 | Ready-made approval rule | Not started |
 | Outbound calendars | Done. The host serves them |
-| Loop prevention | Done, and tested with simulated sites only |
+| Loop prevention | Done, and tested with simulated sites only, including a made-up site over local HTTPS |
+| Stays copied by hand between sites | Tested: each copy stays its own block. Linking them is not built |
 | Release workflow, API and privacy checks | The checks run in CI. The release workflow is rehearsed locally, never run on GitHub |
 | Interactive demo | Done: `npm run demo` |
 
 ## Known limits
 
-- Never run against a real Airbnb or Vrbo feed. One public Google calendar has been downloaded and read.
+- Real Airbnb and Vrbo feeds have been read only by hand, with `inspect-feed`, starting 20 December 2026. Whether their event IDs stay the same over time is not yet known. One public Google calendar has also been read.
+- `echoes` is wrong for owners who copy bookings by hand, and two sites linked directly in both directions can loop without this library. See decision 18.
 - CI passes on GitHub. The release workflow has not run there.
 - Repeating events are reported, not expanded.
 - Past blocks and old attempts are kept until the host deletes them.
