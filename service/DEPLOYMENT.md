@@ -159,6 +159,7 @@ A checklist for the review that a real deployment needs. Each line is a decision
 - [ ] **TLS** in front of the API; HSTS; no plain HTTP.
 - [ ] **Network**: the database private; the worker's outbound traffic limited to HTTPS (the library already refuses private and local addresses at every connection, and an egress firewall adds a second layer).
 - [ ] **Rate limiting** at the load balancer, per token, and per address for `/calendars/`.
+- [ ] **Copy marks**: decide on [proposal 0001](proposals/0001-real-booking-verdict.md) (a per-booking "real booking" verdict) before turning `copiesImports` on for any real site.
 - [ ] **Published calendars**: `/calendars/` the only public path, its URLs kept out of every access log on the way, no caching (see [published calendars](#published-calendars)).
 - [ ] **Backups** configured, copied off the machine, and one restore tested.
 - [ ] **Alerts** routed to a person, with a short runbook per alert.

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">One sync, and where it stops when something is wrong</title>
+  <desc id="d">Five stages: download, read, plan, approve, commit. Under each, what happens on failure: nothing changes, nothing is released, or the write is refused.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+  </defs>
+  <rect width="1000" height="460" fill="#ffffff"/>
+  <text x="30" y="38" font-size="21" font-weight="700" fill="#0f172a">One sync, and where it stops when something is wrong</text>
+  <text x="30" y="60" font-size="13" fill="#64748b">Every failure path ends in "nothing changes" or "a person decides". None of them reopens a night.</text>
+
+  <g font-size="12" fill="#334155" text-anchor="middle">
+    <!-- stage boxes: x = 30 + i*192, w=168 -->
+    <rect x="30" y="96" width="168" height="118" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="114" y="120" font-size="11" font-weight="700" fill="#2563eb">1</text>
+    <text x="114" y="140" font-size="15" font-weight="700" fill="#0f172a">Download</text>
+    <text x="114" y="162">HTTPS only, port 443</text>
+    <text x="114" y="179">every address checked</text>
+    <text x="114" y="196">time, size, redirect limits</text>
+
+    <rect x="222" y="96" width="168" height="118" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="306" y="120" font-size="11" font-weight="700" fill="#2563eb">2</text>
+    <text x="306" y="140" font-size="15" font-weight="700" fill="#0f172a">Read</text>
+    <text x="306" y="162">iCalendar → nights</text>
+    <text x="306" y="179">in the property's time zone</text>
+    <text x="306" y="196" font-size="11.5">complete · partial · rejected</text>
+
+    <rect x="414" y="96" width="168" height="118" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="498" y="120" font-size="11" font-weight="700" fill="#2563eb">3</text>
+    <text x="498" y="140" font-size="15" font-weight="700" fill="#0f172a">Plan</text>
+    <text x="498" y="162">new nights: blocked now</text>
+    <text x="498" y="179">missing nights: a release</text>
+    <text x="498" y="196">is proposed, not applied</text>
+
+    <rect x="606" y="96" width="168" height="118" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="690" y="120" font-size="11" font-weight="700" fill="#b45309">4</text>
+    <text x="690" y="140" font-size="15" font-weight="700" fill="#0f172a">A person approves</text>
+    <text x="690" y="162">one release ID, which</text>
+    <text x="690" y="179">names exact nights</text>
+    <text x="690" y="196">and its reason</text>
+
+    <rect x="798" y="96" width="172" height="118" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="884" y="120" font-size="11" font-weight="700" fill="#2563eb">5</text>
+    <text x="884" y="140" font-size="15" font-weight="700" fill="#0f172a">Commit</text>
+    <text x="884" y="162">one transaction:</text>
+    <text x="884" y="179">revision check</text>
+    <text x="884" y="196">+ lease fencing token</text>
+  </g>
+  <g stroke="#475569" stroke-width="2">
+    <path d="M198 155 H220" marker-end="url(#a)"/>
+    <path d="M390 155 H412" marker-end="url(#a)"/>
+    <path d="M582 155 H604" marker-end="url(#a)"/>
+    <path d="M774 155 H796" marker-end="url(#a)"/>
+  </g>
+
+  <!-- failure outcomes -->
+  <g stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3">
+    <path d="M114 214 V250"/><path d="M306 214 V250"/><path d="M498 214 V250"/><path d="M690 214 V250"/><path d="M884 214 V250"/>
+  </g>
+  <text x="126" y="244" font-size="11" font-weight="600" fill="#64748b" letter-spacing=".5">WHEN IT GOES WRONG</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="30" y="252" width="168" height="104" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="114" y="276" font-weight="700" fill="#0f172a">Down, slow, too big</text>
+    <text x="114" y="298" fill="#334155">unavailable:</text>
+    <text x="114" y="315" fill="#334155">nothing changes,</text>
+    <text x="114" y="332" fill="#334155">retry with backoff</text>
+
+    <rect x="222" y="252" width="168" height="104" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="306" y="276" font-weight="700" fill="#0f172a">Sign-in page, cut off</text>
+    <text x="306" y="298" fill="#334155">rejected: nothing changes</text>
+    <text x="306" y="315" fill="#334155">partly understood:</text>
+    <text x="306" y="332" fill="#334155">may add, never release</text>
+
+    <rect x="414" y="252" width="168" height="104" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="498" y="276" font-weight="700" fill="#0f172a">Empty or stale file</text>
+    <text x="498" y="298" fill="#334155">looks like cancellations:</text>
+    <text x="498" y="315" fill="#334155">every night stays held</text>
+    <text x="498" y="332" fill="#334155">until a person decides</text>
+
+    <rect x="606" y="252" width="168" height="104" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="690" y="276" font-weight="700" fill="#0f172a">Stale or forged approval</text>
+    <text x="690" y="298" fill="#334155">nights changed since,</text>
+    <text x="690" y="315" fill="#334155">or another source's:</text>
+    <text x="690" y="332" fill="#334155">nothing opens (404)</text>
+
+    <rect x="798" y="252" width="172" height="104" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="884" y="276" font-weight="700" fill="#0f172a">Slow worker, DB cut</text>
+    <text x="884" y="298" fill="#334155">lease lost or revision</text>
+    <text x="884" y="315" fill="#334155">moved: write refused,</text>
+    <text x="884" y="332" fill="#334155">rolled back, retried</text>
+  </g>
+
+  <rect x="30" y="378" width="940" height="60" rx="8" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="500" y="403" font-size="13" fill="#166534" text-anchor="middle">Checked from the outside: every failure test compares every stored night before and after.</text>
+  <text x="500" y="424" font-size="13" fill="#166534" text-anchor="middle">Benchmark drills (synthetic): 18 fault kinds, a 60 s database stop and a killed worker opened 0 nights.</text>
+</svg>

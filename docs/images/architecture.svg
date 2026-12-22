@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Rental Sync architecture</title>
+  <desc id="d">Booking sites export calendars that worker processes read; the API publishes one calendar per site; both processes use the pure rental-sync library and share Postgres; an operator calls the API with a token; Prometheus scrapes metrics.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker>
+  </defs>
+  <rect width="1000" height="560" fill="#ffffff"/>
+  <text x="30" y="38" font-size="21" font-weight="700" fill="#0f172a">Rental Sync: architecture</text>
+  <text x="30" y="60" font-size="13" fill="#64748b">A pure TypeScript library, and a reference service built on it. Everything shown runs locally or in CI; nothing is deployed.</text>
+
+  <!-- Outbound feed path: API -> sites -->
+  <path d="M640 150 V100 H190 V138" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ab)"/>
+  <rect x="268" y="88" width="320" height="24" rx="4" fill="#ffffff"/>
+  <text x="428" y="105" font-size="12.5" fill="#1d4ed8" text-anchor="middle">each site downloads GET /calendars/{secret}.ics</text>
+
+  <!-- Booking sites -->
+  <text x="30" y="132" font-size="12" font-weight="600" fill="#475569" letter-spacing=".5">BOOKING SITES</text>
+  <g font-size="14" fill="#0f172a">
+    <rect x="30" y="140" width="200" height="54" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+    <text x="130" y="163" text-anchor="middle" font-weight="600">Airbnb-like site</text>
+    <text x="130" y="182" text-anchor="middle" font-size="12" fill="#64748b">exports + imports .ics</text>
+    <rect x="30" y="208" width="200" height="54" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+    <text x="130" y="231" text-anchor="middle" font-weight="600">Vrbo-like site</text>
+    <text x="130" y="250" text-anchor="middle" font-size="12" fill="#64748b">exports + imports .ics</text>
+    <rect x="30" y="276" width="200" height="54" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+    <text x="130" y="299" text-anchor="middle" font-weight="600">Booking.com-like site</text>
+    <text x="130" y="318" text-anchor="middle" font-size="12" fill="#64748b">exports + imports .ics</text>
+  </g>
+  <text x="130" y="352" font-size="12" fill="#64748b" text-anchor="middle" font-style="italic">Simulated: the lab's made-up site,</text>
+  <text x="130" y="368" font-size="12" fill="#64748b" text-anchor="middle" font-style="italic">and in-process test platforms</text>
+
+  <!-- Sites -> worker -->
+  <path d="M230 235 H318" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+  <text x="264" y="226" font-size="11" fill="#475569" text-anchor="middle">reads</text>
+  <text x="264" y="252" font-size="11" fill="#475569" text-anchor="middle">HTTPS</text>
+
+  <!-- Service container -->
+  <rect x="300" y="126" width="420" height="390" rx="12" fill="#f5f8ff" stroke="#93b4f5" stroke-dasharray="6 4"/>
+  <text x="318" y="146" font-size="12" font-weight="600" fill="#1d4ed8" letter-spacing=".5">SERVICE/  ·  ONE IMAGE, DOCKER COMPOSE</text>
+
+  <g fill="#0f172a">
+    <rect x="320" y="160" width="180" height="128" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="410" y="184" text-anchor="middle" font-size="15" font-weight="700">Workers ×N</text>
+    <text x="410" y="206" text-anchor="middle" font-size="12" fill="#334155">job queue in Postgres</text>
+    <text x="410" y="224" text-anchor="middle" font-size="12" fill="#334155">skip locked · 60 s leases</text>
+    <text x="410" y="242" text-anchor="middle" font-size="12" fill="#334155">fencing tokens</text>
+    <text x="410" y="260" text-anchor="middle" font-size="12" fill="#334155">backoff with jitter</text>
+    <text x="410" y="278" text-anchor="middle" font-size="11" fill="#64748b">metrics :9465</text>
+
+    <rect x="520" y="160" width="180" height="128" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="610" y="184" text-anchor="middle" font-size="15" font-weight="700">API</text>
+    <text x="610" y="206" text-anchor="middle" font-size="12" fill="#334155">Fastify · OpenAPI 3.1</text>
+    <text x="610" y="224" text-anchor="middle" font-size="12" fill="#334155">/v1 REST, token</text>
+    <text x="610" y="242" text-anchor="middle" font-size="12" fill="#334155">/calendars/{secret}.ics</text>
+    <text x="610" y="260" text-anchor="middle" font-size="12" fill="#334155">/healthz · /readyz</text>
+    <text x="610" y="278" text-anchor="middle" font-size="11" fill="#64748b">metrics :9464</text>
+
+    <rect x="362" y="316" width="296" height="70" rx="8" fill="#0f172a"/>
+    <text x="510" y="342" text-anchor="middle" font-size="14.5" font-weight="700" fill="#ffffff">rental-sync library (pure core)</text>
+    <text x="510" y="364" text-anchor="middle" font-size="12" fill="#cbd5e1">read feed → plan sync → approve → write calendar</text>
+    <text x="510" y="379" text-anchor="middle" font-size="11" fill="#94a3b8">no network or storage of its own</text>
+
+    <rect x="320" y="414" width="380" height="86" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+    <text x="510" y="438" text-anchor="middle" font-size="15" font-weight="700">Postgres 17</text>
+    <text x="510" y="460" text-anchor="middle" font-size="12" fill="#334155">sources (links AES-256-GCM encrypted) · blocks · attempts</text>
+    <text x="510" y="478" text-anchor="middle" font-size="12" fill="#334155">sync_requests (the job queue) · outbound_calendars (SHA-256)</text>
+    <text x="510" y="494" text-anchor="middle" font-size="11" fill="#64748b">versioned SQL migrations, checksummed</text>
+  </g>
+  <!-- uses library -->
+  <path d="M410 288 V314" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+  <path d="M610 288 V314" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+  <!-- DB connections along the sides -->
+  <path d="M338 290 V412" stroke="#475569" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path d="M682 290 V412" stroke="#475569" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <!-- Right side -->
+  <text x="770" y="132" font-size="12" font-weight="600" fill="#475569" letter-spacing=".5">PEOPLE AND TOOLS</text>
+  <rect x="770" y="140" width="200" height="66" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="870" y="164" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Operator or host app</text>
+  <text x="870" y="183" text-anchor="middle" font-size="12" fill="#64748b">adds sources, approves</text>
+  <text x="870" y="199" text-anchor="middle" font-size="12" fill="#64748b">releases, reads conflicts</text>
+  <path d="M768 180 H702" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+  <text x="735" y="172" font-size="11.5" fill="#475569" text-anchor="middle">/v1</text>
+
+  <rect x="770" y="236" width="200" height="66" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="870" y="260" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Prometheus · Grafana</text>
+  <text x="870" y="279" text-anchor="middle" font-size="12" fill="#64748b">scrape every process,</text>
+  <text x="870" y="295" text-anchor="middle" font-size="12" fill="#64748b">alert rules, dashboard</text>
+  <path d="M768 268 H702" stroke="#475569" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <text x="735" y="260" font-size="11.5" fill="#475569" text-anchor="middle">scrape</text>
+
+  <rect x="770" y="332" width="200" height="118" rx="8" fill="#fffbeb" stroke="#f59e0b"/>
+  <text x="784" y="355" font-size="13" font-weight="700" fill="#92400e">The one rule</text>
+  <text x="784" y="377" font-size="12" fill="#78350f">New nights block at once.</text>
+  <text x="784" y="395" font-size="12" fill="#78350f">A night reopens only when</text>
+  <text x="784" y="413" font-size="12" fill="#78350f">a person approves that</text>
+  <text x="784" y="431" font-size="12" fill="#78350f">exact release.</text>
+
+  <text x="30" y="540" font-size="12" fill="#64748b">Solid arrows: requests at run time. Dashed: metrics scrapes. Blue: what other sites receive (dates only, never their own nights).</text>
+</svg>

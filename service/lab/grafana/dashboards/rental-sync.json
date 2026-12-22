@@ -331,8 +331,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (result, failure) (increase(rental_sync_sync_attempts_total[1m]))",
-          "legendFormat": "{{result}} {{failure}}",
+          "expr": "sum by (result) (increase(rental_sync_sync_attempts_total[1m]))",
+          "legendFormat": "{{result}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -343,9 +343,9 @@
         "defaults": {
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10,
+            "fillOpacity": 0,
             "stacking": {
-              "mode": "normal"
+              "mode": "none"
             }
           }
         },
@@ -360,7 +360,7 @@
           "mode": "multi"
         }
       },
-      "description": "Every read, from every worker. A failure keeps every night held."
+      "description": "Reads per minute, from every worker, one line per result (not stacked). A failure keeps every night held. Why a read failed is in its attempt (the /attempts API) and the worker logs."
     },
     {
       "id": 7,
