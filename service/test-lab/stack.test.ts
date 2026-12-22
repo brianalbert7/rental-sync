@@ -338,6 +338,30 @@ describe("observability", () => {
     expect([401, 403]).toContain(save.status);
   });
 
+  it("two-way: each listing imports the calendar published for it, and a sold night cannot be sold again", async () => {
+    const out = demo("two-way");
+    expect(out).toContain("refused");
+    // The secret links went from the API to the site, and were never printed.
+    expect(out).not.toContain("rsc_");
+    const { imports } = JSON.parse(
+      compose("exec", "-T", "bookings", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/imports"),
+    ) as { imports: Record<string, { nights: Range[]; imported: number }> };
+    const vrbo = imports["beach-house-vrbo"];
+    // Airbnb's nights, never Vrbo's own.
+    expect(vrbo && holds(vrbo.nights, 3, 7)).toBe(true);
+    expect(vrbo && holds(vrbo.nights, 9, 12)).toBe(false);
+    expect(JSON.stringify(imports)).not.toContain("rsc_");
+    const calendars = (await api("/v1/properties/beach-house/calendars")).body as {
+      items: { lastServedAt: string | null; revokedAt: string | null }[];
+    };
+    const working = calendars.items.filter((c) => c.revokedAt === null);
+    expect(working).toHaveLength(2);
+    expect(working.every((c) => c.lastServedAt !== null)).toBe(true);
+    // A made-up link gets nothing, without a token or with one.
+    const guessed = await fetch(`${API}/calendars/rsc_${"A".repeat(43)}.ics`);
+    expect(guessed.status).toBe(404);
+  });
+
   it("no log line of any container holds a secret, a feed link or a guest's name", () => {
     const logs = compose("logs", "--no-color", "--no-log-prefix");
     const secrets = [
@@ -351,7 +375,13 @@ describe("observability", () => {
       expect(value.length).toBeGreaterThan(20);
       expect(logs.includes(value)).toBe(false);
     }
-    for (const value of ["/feeds/", "Avery Example", "Jordan Sample", "Riley Placeholder"]) {
+    for (const value of [
+      "/feeds/",
+      "rsc_",
+      "Avery Example",
+      "Jordan Sample",
+      "Riley Placeholder",
+    ]) {
       expect(logs, value).not.toContain(value);
     }
     // The logs are there to be searched, though.

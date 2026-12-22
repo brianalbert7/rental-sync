@@ -107,6 +107,7 @@ describe("sources", () => {
       timeZone: "America/New_York",
       everyMinutes: 60,
       enabled: true,
+      copiesImports: false,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });

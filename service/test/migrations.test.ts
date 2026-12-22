@@ -46,12 +46,13 @@ describe("the migration files", () => {
 describe("migrate", () => {
   it("applies every migration once, and then nothing", async () => {
     const { pool } = await freshDatabase();
-    await expect(assertSchemaCurrent(pool)).rejects.toThrow("needs 4 more migration");
+    await expect(assertSchemaCurrent(pool)).rejects.toThrow("needs 5 more migration");
     expect(await migrate(pool)).toEqual([
       "0001_initial.sql",
       "0002_api.sql",
       "0003_jobs.sql",
       "0004_observability.sql",
+      "0005_outbound.sql",
     ]);
     expect(await migrate(pool)).toEqual([]);
     await assertSchemaCurrent(pool);
@@ -59,6 +60,7 @@ describe("migrate", () => {
       "attempts",
       "blocks",
       "idempotency_keys",
+      "outbound_calendars",
       "schema_migrations",
       "sources",
       "sync_requests",
@@ -75,10 +77,11 @@ describe("migrate", () => {
       "0002_api.sql",
       "0003_jobs.sql",
       "0004_observability.sql",
+      "0005_outbound.sql",
     ]);
     const pool = newPool(1);
     expect((await pool.query("select count(*)::int as n from schema_migrations")).rows[0].n).toBe(
-      4,
+      5,
     );
   });
 
@@ -97,6 +100,7 @@ describe("migrate", () => {
       "0002_api.sql",
       "0003_jobs.sql",
       "0004_observability.sql",
+      "0005_outbound.sql",
     ]);
     // The limit is back on the connection afterwards.
     const pool = newPool(1, 300);
@@ -117,7 +121,7 @@ describe("migrate", () => {
     const { pool } = await freshDatabase();
     await migrate(pool);
     await pool.query(
-      "insert into schema_migrations (version, name, checksum) values (5, '0005_future.sql', 'x')",
+      "insert into schema_migrations (version, name, checksum) values (6, '0006_future.sql', 'x')",
     );
     const before = await tables(pool);
     await expect(migrate(pool)).rejects.toThrow("does not know");
@@ -129,15 +133,21 @@ describe("migrate", () => {
     const { pool } = await freshDatabase();
     const sql = "create table half_done (id int); select 1 / 0;";
     const broken: Migration = {
-      version: 5,
-      name: "0005_broken.sql",
+      version: 6,
+      name: "0006_broken.sql",
       sql,
       checksum: createHash("sha256").update(sql).digest("hex"),
     };
     await expect(migrate(pool, [...readMigrations(), broken])).rejects.toThrow("division by zero");
     expect(await tables(pool)).not.toContain("half_done");
     const { rows } = await pool.query("select version from schema_migrations order by version");
-    expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+    expect(rows).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+    ]);
     // The lock was given back: another run can go on.
     expect(await migrate(pool)).toEqual([]);
   });

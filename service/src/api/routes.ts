@@ -35,6 +35,7 @@ import type { Keyring } from "../links.js";
 import { bounded } from "../observability/bounded.js";
 import { codeOf } from "../observability/log.js";
 import { readState, staleAfterMs } from "../observability/state.js";
+import { manageCalendars } from "./calendars.js";
 import { idempotent, type Replayable } from "./idempotency.js";
 import { blockId, releaseId } from "./ids.js";
 import { ApiError, notFound } from "./problems.js";
@@ -189,6 +190,9 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
               ? {}
               : { everyMinutes: request.body.everyMinutes }),
             ...(request.body.enabled === undefined ? {} : { enabled: request.body.enabled }),
+            ...(request.body.copiesImports === undefined
+              ? {}
+              : { copiesImports: request.body.copiesImports }),
           }).catch(refused);
           return {
             status: 201,
@@ -294,6 +298,18 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
           if (!rows[0]) throw notFound("Source");
           if (rows[0].enabled) {
             throw new ApiError(409, "source-enabled", "Disable the source before removing it.");
+          }
+          const publishing = await db.query(
+            "select 1 from outbound_calendars where destination = $1 and revoked_at is null",
+            [id],
+          );
+          if (publishing.rowCount) {
+            throw new ApiError(
+              409,
+              "source-has-calendar",
+              "A published calendar is for this source's site.",
+              "Stop the calendar first, so the site is not left with a link that silently changed.",
+            );
           }
           const held = await db.query("select 1 from blocks where source_id = $1 limit 1", [id]);
           if (held.rowCount) {
@@ -661,6 +677,10 @@ export async function v1(app: FastifyInstance, deps: ApiDeps) {
       };
     },
   );
+
+  // ——— Outbound calendars ———
+
+  await manageCalendars(app, pool);
 }
 
 // ——— Helpers ———

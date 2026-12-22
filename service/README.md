@@ -2,7 +2,7 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 6 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, encrypted calendar links, a Docker lab that runs it all against a made-up booking site, a failure suite, and measured benchmarks ([BENCHMARKS.md](BENCHMARKS.md)). Nothing is deployed; [DEPLOYMENT.md](DEPLOYMENT.md) says how it would be. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+> **Status: milestone 7 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, encrypted calendar links, a Docker lab that runs it all against a made-up booking site, a failure suite, measured benchmarks ([BENCHMARKS.md](BENCHMARKS.md)), and calendars it publishes for each booking site to import, tested in both directions against simulated sites. Nothing is deployed; [DEPLOYMENT.md](DEPLOYMENT.md) says how it would be. Do not give it real calendar links: it is built and tested for synthetic calendars only.
 
 **To try it:** `docker compose up --build --wait` in this folder, then open http://127.0.0.1:3000/docs. [LAB.md](LAB.md) explains the lab, its scenarios and what to do when something goes wrong.
 
@@ -166,9 +166,17 @@ A calendar that is down is not an alert on its own: sites go down, and the servi
 
 ## The API
 
-The routes, status codes, errors and examples are in [openapi.json](openapi.json), and at `/docs` on a running service. In short: sources under `/v1/properties/{property}/sources`, their blocks, releases, sync requests and history beneath each source, and availability and conflicts per property. Errors are problem documents (`application/problem+json`) with a stable `code`. Writes accept an `Idempotency-Key` header. Lists take `limit` and `cursor`. [LEARNING.md](LEARNING.md#4-milestone-2-the-rest-api) explains each choice.
+The routes, status codes, errors and examples are in [openapi.json](openapi.json), and at `/docs` on a running service. In short: sources under `/v1/properties/{property}/sources`, their blocks, releases, sync requests and history beneath each source, and availability and conflicts per property; and under `/v1/properties/{property}/calendars`, the calendars it publishes for booking sites, which sites download from `/calendars/{secret}.ics` without a token. Errors are problem documents (`application/problem+json`) with a stable `code`. Writes accept an `Idempotency-Key` header, except the two that return a calendar's secret link, which refuse one: a replayed answer would have to be stored, secret and all. Lists take `limit` and `cursor`. [LEARNING.md](LEARNING.md#4-milestone-2-the-rest-api) explains each choice.
 
 Calendar links are write-only: no response, error or log line ever contains one. Block and release IDs are hashes, because the feed's own event IDs can name a guest.
+
+## Published calendars
+
+Each booking site imports one calendar from the service: the nights every *other* calendar of the property holds, never its own, as dates only (`SUMMARY:Not available`, no guest, source or reason). A night leaves it only after a person approves its release, as everywhere else. (A booking marked as a likely copy, below, is not in it to begin with.) When the service cannot be sure of the nights (the database is away, or a calendar that belongs in it has never been read) it answers 503, never an empty file, which a site would read as "everything is free".
+
+The link's secret is shown once, stored only as a hash, never logged, and can be replaced (the events keep their IDs) or stopped. Event IDs come from the dates, so they stay the same between downloads, and the service recognises its own events when a site sends them back. For a site that copies what it imports under new IDs of its own, set `copiesImports` on its source: such copies are then marked, held, and never published, which stops two sites from keeping a cancelled stay alive between them in the cases the tests cover; some cases are not solved, and are listed there. [LEARNING.md](LEARNING.md#9-milestone-7-outbound-calendars-both-directions) explains each choice, and what is not solved.
+
+This does not prevent double bookings: every site refreshes on its own schedule, so two guests can book the same night in the gap. The service then lists the clash under `/conflicts`, and keeps both blocked.
 
 ## Tests
 
@@ -179,6 +187,8 @@ They run against a real Postgres. With Docker running, the tests start a throwaw
 `npm run lab:test` tests the Docker lab end to end, with the lab running; see [LAB.md](LAB.md#tests).
 
 `test/failures.test.ts`, part of `npm test`, is the failure suite: every calendar fault in [src/lab/faults.ts](src/lab/faults.ts) read end to end over HTTPS, the database cut in the middle of reads, a worker cut off for good, 60 calendars on 4 workers under mixed faults, repeated requests, and a seeded random search for any way an unapproved release could open a night. Each compares every stored night before and after.
+
+`test/two-way.test.ts` runs two simulated booking sites ([src/lab/platform.ts](src/lab/platform.ts)) against the real API and worker: bookings carried across, cancellations held until approved, loops through sites that re-export what they import, overlapping bookings made inside the delay, outages on both sides, and the secret links.
 
 `npm run bench:library` times the library; `npm run lab:bench` runs load and fault drills against the running lab. Both write to `bench/results/`; [BENCHMARKS.md](BENCHMARKS.md) has the numbers, the machine and how to repeat them.
 

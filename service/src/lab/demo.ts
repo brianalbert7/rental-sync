@@ -9,6 +9,8 @@
  *   show            Shows availability, conflicts, waiting releases and freshness
  *   approve         Approves every waiting release (the person's step)
  *   reset           Puts the booking site back as it started, reads every calendar
+ *   two-way         Publishes a calendar for each listing, has the site import it,
+ *                   and shows that a guest cannot book a night another site sold
  *   token           Prints the lab's API token, for the Authorize button at /docs
  */
 
@@ -48,11 +50,25 @@ async function call(method: string, path: string, body?: unknown, ok = [200, 201
   return { status: response.status, body: answer };
 }
 
-async function siteCall(method: string, path: string) {
-  const response = await fetch(`${site}${path}`, { method, signal: AbortSignal.timeout(5_000) });
+async function siteCall<T = Record<string, unknown>>(
+  method: string,
+  path: string,
+  send?: unknown,
+  ok = [200, 201],
+): Promise<T & { status: number }> {
+  const response = await fetch(`${site}${path}`, {
+    method,
+    ...(send === undefined
+      ? {}
+      : { body: JSON.stringify(send), headers: { "content-type": "application/json" } }),
+    signal: AbortSignal.timeout(15_000),
+  });
   const body = (await response.json()) as Record<string, unknown>;
-  if (!response.ok) throw new Failed(`${path}: ${String(body.error ?? response.status)}`);
-  return body;
+  // The path only: a body may hold a secret link.
+  if (!ok.includes(response.status)) {
+    throw new Failed(`${path}: ${String(body.error ?? response.status)}`);
+  }
+  return { ...body, status: response.status } as T & { status: number };
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -192,6 +208,51 @@ async function approve() {
   await show();
 }
 
+/**
+ * Gives each listing the calendar the service publishes for it. The secret
+ * link goes from the API's answer straight to the site, and is never printed.
+ */
+async function twoWay() {
+  await waitForApi();
+  await syncAll();
+  for (const source of SOURCES) {
+    const base = `/v1/properties/${source.property}/calendars`;
+    let made = await call("POST", base, { destination: source.name }, [201, 409]);
+    if (made.status === 409) {
+      // It has one already, from an earlier run: give it a new link.
+      const { items } = (await call("GET", base)).body as {
+        items: { id: string; destination: string | null; revokedAt: string | null }[];
+      };
+      const working = items.find((c) => c.destination === source.name && c.revokedAt === null);
+      if (!working) throw new Failed(`${source.listing}: no working calendar to reuse`);
+      made = await call("POST", `${base}/${working.id}/link`);
+    }
+    const url = `${api}${String(made.body.path)}`;
+    await siteCall("PUT", `/imports/${source.listing}`, { url });
+  }
+  const { imports } = await siteCall<{
+    imports: Record<string, { nights: { start: string; end: string }[] }>;
+  }>("GET", "/imports");
+  console.log("Each listing now imports the nights the other sites hold:\n");
+  for (const [listing, { nights }] of Object.entries(imports)) {
+    const shown = nights.map((n) => `${n.start} to ${n.end}`).join(", ") || "nothing";
+    console.log(`  ${listing.padEnd(20)} ${shown}`);
+  }
+  // Days 3 to 7 are sold on Airbnb: Vrbo must refuse them now.
+  const tried = await siteCall(
+    "POST",
+    "/bookings/beach-house-vrbo?from=4&to=6",
+    undefined,
+    [201, 409],
+  );
+  console.log(
+    tried.status === 409
+      ? "\nA guest on Vrbo tried nights sold on Airbnb: refused."
+      : "\nA guest on Vrbo booked nights sold on Airbnb: the import did not work.",
+  );
+  if (tried.status !== 409) process.exitCode = 1;
+}
+
 export async function run(command: string | undefined) {
   switch (command) {
     case "seed":
@@ -209,21 +270,24 @@ export async function run(command: string | undefined) {
       return approve();
     case "token":
       return console.log(token());
+    case "two-way":
+      return twoWay();
     case "reset":
       await siteCall("POST", "/reset");
       await syncAll();
       return show();
     case "scenarios":
     case undefined: {
-      const { scenarios } = (await siteCall("GET", "/scenarios")) as {
-        scenarios: { name: string; about: string }[];
-      };
+      const { scenarios } = await siteCall<{ scenarios: { name: string; about: string }[] }>(
+        "GET",
+        "/scenarios",
+      );
       console.log("Scenarios, run with: docker compose run --rm demo <name>\n");
       for (const { name, about } of scenarios) console.log(`  ${name.padEnd(15)} ${about}`);
       return;
     }
     default: {
-      const { about } = (await siteCall("POST", `/scenarios/${command}`)) as { about: string };
+      const { about } = await siteCall<{ about: string }>("POST", `/scenarios/${command}`);
       console.log(about);
       await syncAll();
       return show();

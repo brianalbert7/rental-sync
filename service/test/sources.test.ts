@@ -36,6 +36,7 @@ describe("sources", () => {
       timeZone: NY,
       everyMinutes: 60,
       enabled: true,
+      copiesImports: false,
       linkKeyVersion: 1,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),

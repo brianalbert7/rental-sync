@@ -127,6 +127,11 @@ const EveryMinutes = Type.Integer({
   examples: [60],
 });
 
+const CopiesImports = Type.Boolean({
+  description:
+    "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this.",
+});
+
 export const NewSource = Type.Object(
   {
     name: Type.String({ pattern: NAME, examples: ["airbnb"] }),
@@ -134,6 +139,7 @@ export const NewSource = Type.Object(
     link: Link,
     everyMinutes: Type.Optional(EveryMinutes),
     enabled: Type.Optional(Type.Boolean({ default: true })),
+    copiesImports: Type.Optional(CopiesImports),
   },
   { additionalProperties: false },
 );
@@ -144,6 +150,7 @@ export const SourceChange = Type.Object(
     link: Type.Optional(Link),
     everyMinutes: Type.Optional(EveryMinutes),
     enabled: Type.Optional(Type.Boolean()),
+    copiesImports: Type.Optional(CopiesImports),
   },
   { additionalProperties: false, minProperties: 1 },
 );
@@ -166,6 +173,7 @@ export const Source = Type.Object(
     timeZone: Type.String({ examples: ["America/New_York"] }),
     everyMinutes: Type.Integer({ examples: [60] }),
     enabled: Type.Boolean(),
+    copiesImports: CopiesImports,
     createdAt: Type.String({ format: "date-time" }),
     updatedAt: Type.String({ format: "date-time" }),
   },
@@ -444,3 +452,53 @@ export const Status = Type.Object(
   },
   { $id: "Status" },
 );
+
+// ——— Outbound calendars (milestone 7) ———
+
+export const CalendarParams = Type.Object({
+  propertyId: Type.String({ pattern: PROPERTY, examples: ["beach-house"] }),
+  id: Type.String({ format: "uuid" }),
+});
+
+export const NewCalendar = Type.Object(
+  {
+    destination: Type.Union([Type.String({ pattern: NAME }), Type.Null()], {
+      description:
+        "The name of the source whose site will import this calendar, so that site is never sent its own nights. Null for a calendar app or a site this service does not read.",
+      examples: ["vrbo"],
+    }),
+  },
+  { additionalProperties: false },
+);
+
+const Instant = Type.String({ format: "date-time" });
+
+export const OutboundCalendar = Type.Object(
+  {
+    id: Type.String({ format: "uuid" }),
+    propertyId: Type.String({ examples: ["beach-house"] }),
+    destination: Type.Union([Type.String(), Type.Null()], { examples: ["vrbo"] }),
+    calendarId: Type.String({
+      description: "Public: it is part of every event ID, and stays when the link is replaced.",
+      examples: ["0b5e2a6c-1f7d-4c8e-9a3b-6d2f4e8a1c5b"],
+    }),
+    createdAt: Instant,
+    linkChangedAt: Instant,
+    revokedAt: Type.Union([Instant, Type.Null()]),
+    lastServedAt: Type.Union([Instant, Type.Null()], {
+      description: "When a site last downloaded it, to the minute. Null if never.",
+    }),
+  },
+  { description: "A calendar this service publishes. Its secret link is never returned again." },
+);
+
+export const OutboundCalendarList = Type.Object({ items: Type.Array(OutboundCalendar) });
+
+export const OutboundCalendarWithLink = Type.Object({
+  calendar: OutboundCalendar,
+  path: Type.String({
+    description:
+      "Where the calendar is served, after this service's public address. It holds the secret: shown only now, never stored, never logged. Give it to the one site it is for.",
+    examples: ["/calendars/rsc_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample1.ics"],
+  }),
+});

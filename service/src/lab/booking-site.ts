@@ -9,11 +9,19 @@
  * double booking. `docker compose run --rm demo` drives it. The same port sets
  * any fault from `faults.ts` on any listing, and the site serves generated
  * listings for load runs: `npm run lab:bench` uses both.
+ *
+ * Like a real site, each listing can import one calendar by link: the one
+ * the service publishes for it (milestone 7). It refreshes every minute, or
+ * when told to, keeps its last import when a download fails, and refuses a
+ * booking for a night that is blocked. `docker compose run --rm demo two-way`
+ * sets it up.
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
+import { mergeRanges, readFeed, subtractRanges, toCalendarDate } from "rental-sync";
 import { FAULTS, type Fault, serveFault } from "./faults.js";
 
 const DAY = 86_400_000;
@@ -41,7 +49,23 @@ export interface LabState {
   readonly trouble: Map<string, Fault>;
   /** Scenarios applied since the last reset, in order. */
   readonly applied: string[];
+  /** What each listing imports: the link, never shown, and the last import that worked. */
+  readonly imports: Map<Listing, Import>;
 }
+
+interface Import {
+  /** Secret: never returned, logged or printed. */
+  readonly url: string;
+  nights: { start: string; end: string }[];
+  imported: number;
+  kept: number;
+}
+
+/**
+ * Only the lab API's own published calendars: the site fetches whatever it
+ * is given, so anything else is refused, and it cannot be pointed elsewhere.
+ */
+export const IMPORT_URL = /^http:\/\/api:3000\/calendars\/rsc_[A-Za-z0-9_-]{43}\.ics$/;
 
 function baseline(): LabState {
   return {
@@ -70,6 +94,7 @@ function baseline(): LabState {
     ]),
     trouble: new Map(),
     applied: [],
+    imports: new Map(),
   };
 }
 
@@ -215,6 +240,70 @@ export function faultOf(state: LabState, listing: string): Fault {
   );
 }
 
+/**
+ * The site reads what it downloaded. Only a whole calendar replaces the last
+ * import: an error or a file it cannot fully read keeps it, as sites do.
+ */
+export function applyImport(entry: Import, status: number, body: string | null): boolean {
+  const reading =
+    status === 200 && body !== null ? readFeed(body, { propertyTimeZone: "UTC" }) : null;
+  if (reading?.status !== "complete") {
+    entry.kept++;
+    return false;
+  }
+  entry.nights = mergeRanges(reading.claims.flatMap((claim) => claim.ranges)).map((range) => ({
+    start: String(range.start),
+    end: String(range.end),
+  }));
+  entry.imported++;
+  return true;
+}
+
+/** Whether a guest could book these days: none taken by a stay or by the import. */
+export function canBook(state: LabState, listing: Listing, from: number, to: number, anchor: Date) {
+  const day = (n: number) =>
+    toCalendarDate(new Date(anchor.getTime() + n * DAY).toISOString().slice(0, 10));
+  const wanted = { start: day(from), end: day(to) };
+  const taken = [
+    ...(state.stays.get(listing) ?? []).map((stay) => ({
+      start: day(stay.from),
+      end: day(stay.to),
+    })),
+    ...(state.imports.get(listing)?.nights ?? []).map((n) => ({
+      start: toCalendarDate(n.start),
+      end: toCalendarDate(n.end),
+    })),
+  ];
+  const free = subtractRanges([wanted], taken);
+  return free.length === 1 && free[0]?.start === wanted.start && free[0]?.end === wanted.end;
+}
+
+async function refreshImport(entry: Import): Promise<boolean> {
+  try {
+    // Never followed elsewhere: the link was checked, a redirect would not be.
+    const response = await fetch(entry.url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return applyImport(entry, response.status, response.ok ? await response.text() : null);
+  } catch {
+    return applyImport(entry, 0, null);
+  }
+}
+
+async function bodyOf(request: IncomingMessage): Promise<unknown> {
+  let text = "";
+  for await (const chunk of request) {
+    text += chunk;
+    if (text.length > 4_096) return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 function startOfToday(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }
@@ -242,7 +331,13 @@ export function main(env = process.env) {
     serveFault(response, fault, calendars.now, calendars.older);
   });
 
-  const admin = createHttp((request, response) => {
+  const refreshAll = async () => {
+    for (const entry of state.imports.values()) await refreshImport(entry);
+  };
+  // Sites refresh on their own schedule; this one every minute.
+  setInterval(() => void refreshAll(), Number(env.LAB_IMPORT_EVERY_MS ?? 60_000)).unref();
+
+  const admin = createHttp(async (request, response) => {
     const send = (status: number, body: unknown) =>
       response
         .writeHead(status, { "content-type": "application/json" })
@@ -260,6 +355,46 @@ export function main(env = process.env) {
       return send(200, { applied: [] });
     }
     if (request.method === "GET" && path === "/stats") return send(200, { served });
+    if (request.method === "GET" && path === "/imports") {
+      // Never the link.
+      return send(200, {
+        imports: Object.fromEntries(
+          [...state.imports].map(([listing, { nights, imported, kept }]) => [
+            listing,
+            { nights, imported, kept },
+          ]),
+        ),
+      });
+    }
+    // PUT /imports/<listing> {"url": "..."}: what the listing imports from now on.
+    const importing = /^\/imports\/([a-z-]+)$/.exec(path)?.[1] as Listing | undefined;
+    if (request.method === "PUT" && importing && state.stays.has(importing)) {
+      const body = (await bodyOf(request)) as { url?: unknown } | null;
+      if (typeof body?.url !== "string" || !IMPORT_URL.test(body.url)) {
+        return send(400, { error: "Only the lab API's published calendars can be imported." });
+      }
+      const entry: Import = { url: body.url, nights: [], imported: 0, kept: 0 };
+      state.imports.set(importing, entry);
+      await refreshImport(entry);
+      return send(200, { listing: importing, nights: entry.nights });
+    }
+    if (request.method === "POST" && path === "/imports/refresh") {
+      await refreshAll();
+      return send(200, { refreshed: state.imports.size });
+    }
+    // POST /bookings/<listing>?from=<day>&to=<day>: a guest tries to book.
+    const booking = /^\/bookings\/([a-z-]+)\?from=(\d{1,3})&to=(\d{1,3})$/.exec(path);
+    const listing = booking?.[1] as Listing | undefined;
+    if (request.method === "POST" && booking && listing && state.stays.has(listing)) {
+      const [from, to] = [Number(booking[2]), Number(booking[3])];
+      if (!(from < to)) return send(400, { error: "from must be before to" });
+      if (!canBook(state, listing, from, to, anchor)) {
+        return send(409, { booked: false, why: "Some of those nights are not available." });
+      }
+      const uid = `lab-guest-${listing}-${from}-${to}@bookings.example`;
+      state.stays.get(listing)?.push({ uid, from, to, summary: "Reserved" });
+      return send(201, { booked: true });
+    }
     if (request.method === "DELETE" && path === "/stats") {
       served = {};
       return send(200, { served });

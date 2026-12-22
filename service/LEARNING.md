@@ -2,7 +2,7 @@
 
 How the service is built and why, what it costs, what can go wrong, and the ideas an interviewer may ask about. It grows with each milestone. The library's own decisions are in [ARCHITECTURE.md](../ARCHITECTURE.md); this guide refers to them by number.
 
-**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability; milestone 5, the Docker lab; milestone 6, failure testing and benchmarks.**
+**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability; milestone 5, the Docker lab; milestone 6, failure testing and benchmarks; milestone 7, outbound calendars in both directions.**
 
 ## 1. The shape
 
@@ -496,7 +496,97 @@ What they do not show matters more. Booking sites refresh their exports every 30
 - **The lease is 60 s.** It sets worker-crash recovery at about a minute. Fine for calendars read every 30 to 60 minutes; a service with tighter deadlines would shorten it and renew more often.
 - **The bench clean-up deletes its generated rows in SQL**, because the API refuses to remove a calendar that still holds nights. That refusal is the rule under test; bypassing it only for generated `load-` rows keeps the clean-up fast without weakening the API.
 
-## 9. Failure scenarios
+## 9. Milestone 7: outbound calendars, both directions
+
+Until now the service only read. A host also has to *tell* each site which nights are gone, or a guest on Vrbo can book a night already sold on Airbnb. Every booking site does this the same way: it imports an iCalendar file from a link, every few hours. So the service now publishes one file per site, and the made-up sites import them.
+
+```
+ Airbnb ──export──► worker reads ──► Postgres ◄── API ──► /calendars/<secret>.ics ──► Vrbo imports
+   ▲                                                                                  │
+   └──── imports /calendars/<other secret>.ics ◄──── API ◄───── worker reads ◄─export─┘
+```
+
+### The routes
+
+- `POST /v1/properties/{p}/calendars` with `{"destination": "vrbo"}` makes a calendar *for* Vrbo, and returns its secret path once. `null` is for a calendar app, or a site the service does not read.
+- `GET` lists them (never with a secret), `POST …/{id}/link` replaces a secret, `DELETE …/{id}` stops one.
+- `GET /calendars/{secret}.ics` serves it. It sits outside `/v1`, in its own Fastify scope, because a booking site cannot send an `Authorization` header: the secret in the path is the credential.
+
+### What a calendar holds
+
+The library already decided this, and the service only calls it ([src/outbound.ts](src/outbound.ts)):
+
+- **Dates only.** `writeCalendar` writes `SUMMARY:Not available` and nothing else: no guest, no source, no reason. Nights that touch are one event, which also hides where one stay ends and the next begins (decision 15). The two-way test checks every line of every file against a short list of allowed properties, so a new field cannot slip in.
+- **Never a site's own nights** (decision 16). If Airbnb's booking were sent back to Airbnb, Airbnb would block it with our copy; when the guest cancelled, our copy would keep the nights blocked there, and Airbnb's export would keep ours blocked here. So each calendar names its destination, and `outboundRanges` leaves that source out.
+- **Waiting releases are still sent.** A night leaves every outbound calendar only when a person approves its release, the same rule as everywhere else. A cancellation on Airbnb reaches Vrbo after that approval, not before.
+- **Stable event IDs.** Each ID is made from the dates and the calendar's public `calendarId`, so the same nights have the same ID in every download, on every day, without storing anything. Replacing the secret keeps the `calendarId`, so the site sees the same events under the new link. *Cost:* when a new stay touches an old one they merge, and the merged event has a new ID: the site sees one event replaced. The test shows exactly that, and that the other events keep their IDs.
+
+### "I don't know" is an error, never an empty file
+
+An empty calendar tells a site that every night is free. So the route answers **503 with `Retry-After`**, and no calendar at all, when:
+
+- the database cannot be read within 5 s, or
+- a source that belongs in the calendar has **never been read**, enabled or not: its nights are unknown, and the rest alone would say they are free. A property with no source at all is unknown too, and a calendar cannot be made for one.
+
+Sites keep the last calendar they imported when a download fails, so a 503 leaves them as they were, which is the safe side. The simulated platform does the same, and the test cuts the database to check it. Once a source has been read, its blocks are kept through every later failure (the library never releases on a failure), so a source that is down *later* does not stop the calendar: it is sent with what that source last held.
+
+*Cost:* a new source whose site is down holds up every other calendar of its property until its first read. That is deliberate: it is better to publish nothing new for a while than to publish "free" for nights nobody has checked. Disabling the source does not get round it (the independent review caught an early version where it did); removing a source that was never read does, because then the owner has said it is not part of the property.
+
+### A secret in a URL
+
+A secret in a path is weaker than one in a header: URLs are written to access logs, sent as `Referer`, kept in browser history and caches. So:
+
+- **Stored as a SHA-256 hash.** The secret has 256 random bits, so the hash needs no salt and gives nothing away. A stolen database gives no one a feed.
+- **Looked up by its hash**, with an index. The time a lookup takes depends on the hash, not on how much of a guess was right, so timing tells an attacker nothing.
+- **Logged by route pattern.** The request log and the metrics use `/calendars/:file`, never the URL, as every route here already did. Every test ends by searching the logs for each secret, and the lab searches every container's logs for `rsc_`.
+- **Shown once.** Only the answer that makes or replaces it holds the secret, with `Cache-Control: no-store`. Those two routes refuse an `Idempotency-Key`, because idempotency works by storing the answer, which would store the secret. A key that was silently ignored would let a client believe a retry is safe.
+- **The same 404** for a wrong, stopped or replaced secret as for an address that does not exist: nothing to learn by guessing.
+- **`rsc_` prefix**, like the API tokens' `rsk_`, so secret scanners can spot a leaked one, and the two are never mixed up.
+- **Headers on the answer**: `no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`.
+
+What it cannot fix: a proxy or load balancer in front of the service logs whole URLs by default. DEPLOYMENT.md says to turn that off for `/calendars/`.
+
+### Loops: three layers
+
+Two sites that each import the other through the service can keep a cancelled stay alive between them. Three things stop it, each for a different way a site behaves:
+
+1. **The destination filter**, above: a site is never sent its own nights.
+2. **Our own events, recognised.** Some sites put what they import into their own export under the *same* IDs. The worker passes every `calendarId` the property has ever published (stopped ones too) to the reader, which skips an event with our ID and the dates in that ID (decision 17). If the dates differ, someone changed it, and it counts as real.
+3. **Copies under new IDs, marked.** Other sites re-export imports under IDs of their own. Nothing in the file says "copy", so the library works from timing (decision 18): a *new* block holding only nights we were already sending to that site is marked as a likely copy. It still blocks here and shows as a conflict, but is not published. This is on per source (`copiesImports`), only for sites known to do it, because a mark can be wrong.
+
+A wrong mark hides a real booking from the other sites, so a mark must never outlive the reason for it. A mark is honoured only while its source is enabled and still has `copiesImports` on: turn either off and the booking is published at once. The worker always gives the library the nights it is sending (none, when the setting is off, the calendar is stopped, the site never downloaded it, or it is answering 503), so once the nights are no longer sent a mark expires after the grace period (6 hours) at the next read. The first version kept marks for ever once the setting was turned off; the independent review found it, and three tests now cover it. What is still missing is a way for a person to say "this is a real booking" through the API: the library has it (`verdict`), the service does not expose it yet.
+
+The two-way test runs layer 3 both ways. With `copiesImports` on, a cancelled Airbnb stay is free on Airbnb as soon as it is approved and Airbnb refreshes. With it off, Vrbo's copy is sent back to Airbnb, and the cancelled stay stays blocked there until a person also approves Vrbo's copy going away. With approvals in the way, a loop never runs forever here, but it costs a second approval and blocked nights for longer.
+
+What is not solved (from decision 18): an owner who copies bookings by hand looks like a site that copies imports; two sites that import each other directly, without the service, loop by themselves; and a stay made and cancelled between two reads, while both sites are read at the same moment, can leave two unmarked copies. The service reads one source per job, but two sources of one property can be read by two workers at once. The result is the safe kind of wrong: nights stay blocked and show as a conflict.
+
+### Delays, overlaps and duplicates
+
+- **Delayed updates.** Every link has a delay: the site's export, our read, our publish, the other site's import. A guest can book the same nights on both sites inside that window. The service cannot prevent it, and does not promise to. It reports it: both bookings stay blocked everywhere, `/conflicts` lists the clash as a real one (not a likely copy), and nothing is released.
+- **The same stay twice** in one feed (or a UID reused) is merged into one event with one ID; extra nights a reused UID claims are blocked too.
+- **The same nights from two sites** show as a conflict, marked a likely copy if one of them is a marked copy.
+
+### Simulated platforms
+
+[src/lab/platform.ts](src/lab/platform.ts) is a made-up booking site in about 150 lines of pure code. It takes bookings and refuses one for a blocked night, cancels, publishes its calendar (with guest names, if told to, as some sites do), imports one calendar *only when told to refresh*, keeps its last import when a download fails or is not a whole calendar, and re-exports imports not at all, under the same IDs, or under new ones. Because it never refreshes by itself, a test decides exactly how late each site is, and in which order everything happens. That is what makes delays and overlaps testable.
+
+[test/two-way.test.ts](test/two-way.test.ts) runs two of them, Airbnb-like and Vrbo-like, against the real API, a real worker reading them over HTTPS through the lab's reader, and a real Postgres. The lab's made-up booking site gained the same import and booking behaviour, and `docker compose run --rm demo two-way` shows a Vrbo guest refused for nights sold on Airbnb.
+
+**How the tests were tested.** Each safeguard was broken on purpose, one at a time, by hand during development (the mutations are not committed): sending a site its own nights (4 tests failed), not passing our own calendar IDs (1), not marking copies (1), serving before every source was read (1), letting a stopped link work (1), honouring a copy mark after the setting was turned off (3), and skipping disabled sources that were never read (1). Each was put back. Approving the wrong release is caught by milestone 6's random search instead, because a forged approval never gets past the API here.
+
+**Interview angle: simulate the other side, and control time.** An integration test against a fake that behaves like the real thing, but only moves when told, turns races and delays into ordinary, repeatable steps.
+
+### Trade-offs
+
+- **The service does not cancel anything on a site.** iCalendar links are one-way files; there is no API for "cancel this booking". A clash is reported for a person, never resolved by software.
+- **Slower freeing of nights** after a cancellation, in exchange for never freeing one by mistake. The cost is a few hours of nights that could have been sold.
+- **One working calendar per site**, replaced rather than duplicated, so there is never doubt which link a site should have.
+- **`copiesImports` is off by default.** Turning it on for a site that does not copy would mark real bookings as copies for up to 6 hours, during which other sites are not told about them. Whether Airbnb or Vrbo copy imports is not confirmed, so the safe default is off.
+- **"Last downloaded" is written at most once a minute**, so a site polling often does not turn every read into a write. It lets an operator see a site that stopped refreshing.
+- **Removing a source that a calendar is for is refused** (409 `source-has-calendar`) until the calendar is stopped, so a site's link never changes meaning silently. A stopped calendar outlives its source, so its ID is still recognised.
+- **No rate limit in the service.** A guess at a secret costs nothing to refuse, and 256 bits cannot be guessed; flood protection belongs at the edge.
+
+## 10. Failure scenarios
 
 | What happens | What the service does | Tested |
 |---|---|---|
@@ -582,6 +672,25 @@ What they do not show matters more. Booking sites refresh their exports every 30
 | 20 identical sync requests or approvals at once | One job; a release opened and counted once; a late approval gets 404 | yes |
 | Stale, forged or misdirected approvals, in random order with broken feeds | Nothing opens except the release approved exactly | yes, 12 seeded runs of 30 steps; and shown to catch a broken check |
 | The clock jumps 40 days forward during an outage | Nothing opens | yes |
+| A guest cancels on one site | The nights stay in every other site's calendar until a person approves; then they leave | yes, with two simulated sites |
+| A forged approval for those nights | 404; the other site's calendar is unchanged | yes |
+| A site is sent its own nights | Never: each calendar names its destination and leaves it out | yes; and shown to catch it when broken |
+| A site sends our events back under our IDs | Recognised and skipped; nothing is held twice | yes |
+| A site sends our events back under its own IDs | Marked as copies when `copiesImports` is on: held here, never published; without it, a second approval is needed | yes, both ways |
+| Two sites take a booking for the same nights before either has imported the other's | Both kept, both published to the other site, a real conflict listed; nothing released | yes |
+| A site's calendar is down | Its nights are still sent to every other site | yes |
+| Our database is away when a site downloads | 503 with `Retry-After`, never an empty calendar; the site keeps its last copy | yes, through a cut proxy |
+| A source that belongs in a calendar has never been read | That calendar answers 503 until it has | yes |
+| Our calendar reaches a site cut short | The site keeps its last good copy | yes, in the simulated site |
+| A link is replaced or stopped | The old one answers the same 404 as a made-up one, at once; the events keep their IDs under the new link | yes |
+| A calendar link reaching a log, the database or a stored answer | Only its hash is stored; creating one with an `Idempotency-Key` is refused; every test searches the logs | yes |
+| A guest's name in a site's calendar | Never in any published calendar: every line of every file is checked | yes |
+| A booking next to another | Merged into one event: that one event gets a new ID, the others keep theirs | yes |
+| A real booking is wrongly marked a copy, then the site's `copiesImports` is turned off or the source disabled | Published at once; the mark itself expires after the grace period (was: kept for ever, found by the review) | yes |
+| A disabled source was never read | Calendars that include it answer 503 (was: its nights were sent as free, found by the review) | yes |
+| A source with a working calendar is removed | 409 `source-has-calendar`; after the calendar is stopped, removal works and the calendar's ID stays recognised | yes |
+| A stay's last night, just after midnight UTC | Kept until the night is over in the property's time zone | yes |
+| 30 calendars asked for at once near the limit | Exactly as many as the limit allows | yes |
 
 ## Ready for a cloud
 
@@ -597,7 +706,7 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 
 [DEPLOYMENT.md](DEPLOYMENT.md) says how it would be deployed (a container platform with managed Postgres, or one VM with Compose), what each would cost, the release steps, backups, and what must be reviewed first. It also names a gap found while writing it: readiness requires exactly this release's migrations, so a rolling release would briefly take the old API copies out of service.
 
-## 10. Questions to practise
+## 11. Questions to practise
 
 1. Why should `/healthz` not check the database? What should?
 2. What happens to in-flight requests during a rolling deploy, and how does a service avoid dropping them?
@@ -657,3 +766,13 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 56. Why keep slow end-to-end drills out of every CI run, and how do you stop them from rotting?
 57. Why does a strict "exactly these migrations" readiness check conflict with rolling deploys, and how would you fix it?
 58. What should a backup strategy for this service protect most, and why is a backup without its encryption keys useless by design?
+59. Why does each booking site get its own outbound calendar? What goes wrong if Airbnb is sent its own bookings?
+60. Why must a calendar service answer 503 rather than an empty file when it is unsure? What does an empty file tell the site?
+61. A secret in a URL is weaker than one in a header. Why use one anyway here, and what do you do to make up for it?
+62. Why store a 256-bit link secret as a plain SHA-256, when passwords need a slow, salted hash?
+63. Why refuse an `Idempotency-Key` on the route that creates a secret, instead of ignoring it?
+64. How do you give events IDs that stay the same between downloads without storing them? What does that cost when two stays merge?
+65. Two sites re-export what they import under new IDs. Walk through how a cancelled stay could live for ever, and the three things that stop it here.
+66. A guest books the same night on two sites within minutes. What can a calendar-sync service do about it, and what must it not promise?
+67. Why should a cancellation reach other sites only after a person approves? What does that cost the owner?
+68. How do you test behaviour that depends on another system's delays, such as a site refreshing every few hours?

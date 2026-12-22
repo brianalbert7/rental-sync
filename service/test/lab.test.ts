@@ -11,17 +11,20 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CalendarUnavailable, readFeed } from "rental-sync";
+import { CalendarUnavailable, readFeed, toCalendarDate, writeCalendar } from "rental-sync";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, withSecretFiles } from "../src/config.js";
 import { calendarFor, type LabCalendars, labFromEnv } from "../src/feeds/lab.js";
 import {
   anchorFrom,
+  applyImport,
   calendarsOf,
   calendarText,
+  canBook,
   faultOf,
   GENERATED_MAX,
   generatedStays,
+  IMPORT_URL,
   type LabState,
   LISTINGS,
   listingOf,
@@ -356,6 +359,50 @@ describe("the made-up booking site", () => {
     ]),
     trouble: new Map(),
     applied: [],
+    imports: new Map(),
+  });
+
+  it("imports only the lab API's published calendars, and keeps the last good import", () => {
+    const token = `rsc_${"a".repeat(43)}`;
+    expect(IMPORT_URL.test(`http://api:3000/calendars/${token}.ics`)).toBe(true);
+    for (const url of [
+      `http://api:3000/calendars/${token}.ics?x=1`,
+      `http://169.254.169.254/calendars/${token}.ics`,
+      `https://api:3000/calendars/${token}.ics`,
+      "http://api:3000/v1/status",
+    ]) {
+      expect(IMPORT_URL.test(url), url).toBe(false);
+    }
+    const entry = { url: "", nights: [], imported: 0, kept: 0 };
+    const ours = writeCalendar(
+      [{ start: toCalendarDate("2027-03-04"), end: toCalendarDate("2027-03-08") }],
+      { calendarId: "lab-calendar-1", now: today },
+    );
+    expect(applyImport(entry, 200, ours)).toBe(true);
+    expect(entry.nights).toEqual([{ start: "2027-03-04", end: "2027-03-08" }]);
+    // An outage, a cut-off file and junk all leave it as it was.
+    expect(applyImport(entry, 503, null)).toBe(false);
+    expect(applyImport(entry, 200, ours.slice(0, ours.length / 2))).toBe(false);
+    expect(applyImport(entry, 200, "<html>Sign in</html>")).toBe(false);
+    expect(entry).toMatchObject({ imported: 1, kept: 3 });
+    expect(entry.nights).toEqual([{ start: "2027-03-04", end: "2027-03-08" }]);
+  });
+
+  it("refuses a booking for a night its own stays or its import block", () => {
+    const lab = state();
+    lab.imports.set("beach-house-vrbo", {
+      url: "",
+      nights: [{ start: "2027-03-04", end: "2027-03-08" }],
+      imported: 1,
+      kept: 0,
+    });
+    expect(canBook(lab, "beach-house-vrbo", 3, 4, today)).toBe(false);
+    expect(canBook(lab, "beach-house-vrbo", 6, 9, today)).toBe(false);
+    // The import ends on day 7: that is a departure day, free to arrive.
+    expect(canBook(lab, "beach-house-vrbo", 7, 9, today)).toBe(true);
+    expect(canBook(lab, "beach-house-vrbo", 26, 27, today)).toBe(false);
+    expect(canBook(lab, "beach-house-vrbo", 1, 3, today)).toBe(true);
+    expect(canBook(lab, "beach-house-vrbo", 8, 25, today)).toBe(true);
   });
 
   it("serves calendars the library reads completely", () => {

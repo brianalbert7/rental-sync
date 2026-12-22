@@ -16,6 +16,7 @@ export interface NewSource {
   readonly link: string;
   readonly everyMinutes?: number;
   readonly enabled?: boolean;
+  readonly copiesImports?: boolean;
 }
 
 /** A source as anyone may see it: never with its link. */
@@ -25,6 +26,11 @@ export interface Source {
   readonly timeZone: string;
   readonly everyMinutes: number;
   readonly enabled: boolean;
+  /**
+   * Whether its site puts what it imports from us into its own calendar
+   * under new IDs. If so, such copies are marked and never published.
+   */
+  readonly copiesImports: boolean;
   readonly linkKeyVersion: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -68,8 +74,8 @@ const PRIVATE_NAME = /^[^.]+$|\.(localhost|local|internal|lan|home\.arpa|corp|in
 const SOURCE_ID = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
 const PROPERTY_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-const COLUMNS = `id, property_id, time_zone, every_minutes, enabled, link_key_version,
-  created_at, updated_at`;
+const COLUMNS = `id, property_id, time_zone, every_minutes, enabled, copies_imports,
+  link_key_version, created_at, updated_at`;
 
 interface Row {
   id: string;
@@ -77,6 +83,7 @@ interface Row {
   time_zone: string;
   every_minutes: number;
   enabled: boolean;
+  copies_imports: boolean;
   link_key_version: number;
   created_at: Date;
   updated_at: Date;
@@ -88,6 +95,7 @@ const toSource = (row: Row): Source => ({
   timeZone: row.time_zone,
   everyMinutes: row.every_minutes,
   enabled: row.enabled,
+  copiesImports: row.copies_imports,
   linkKeyVersion: row.link_key_version,
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
@@ -113,8 +121,8 @@ export async function addSource(db: Queryable, keys: Keyring, source: NewSource)
   const { ciphertext, keyVersion } = keys.encrypt(checkedLink(source.link), source.id);
   const { rows } = await db.query<Row>(
     `insert into sources (id, property_id, time_zone, link_ciphertext, link_key_version,
-       every_minutes, enabled)
-     values ($1, $2, $3, $4, $5, coalesce($6, 60), coalesce($7, true))
+       every_minutes, enabled, copies_imports)
+     values ($1, $2, $3, $4, $5, coalesce($6, 60), coalesce($7, true), coalesce($8, false))
      on conflict (id) do nothing returning ${COLUMNS}`,
     [
       source.id,
@@ -124,6 +132,7 @@ export async function addSource(db: Queryable, keys: Keyring, source: NewSource)
       keyVersion,
       source.everyMinutes ?? null,
       source.enabled ?? null,
+      source.copiesImports ?? null,
     ],
   );
   const row = rows[0];
@@ -178,6 +187,7 @@ export interface SourceChange {
   readonly timeZone?: string;
   readonly everyMinutes?: number;
   readonly enabled?: boolean;
+  readonly copiesImports?: boolean;
   /** A new link replaces the old, encrypted with the current key. */
   readonly link?: string;
 }
@@ -200,6 +210,7 @@ export async function changeSource(
        enabled = coalesce($4, enabled),
        link_ciphertext = coalesce($5, link_ciphertext),
        link_key_version = coalesce($6, link_key_version),
+       copies_imports = coalesce($7, copies_imports),
        updated_at = now()
      where id = $1 returning ${COLUMNS}`,
     [
@@ -209,6 +220,7 @@ export async function changeSource(
       change.enabled ?? null,
       link?.ciphertext ?? null,
       link?.keyVersion ?? null,
+      change.copiesImports ?? null,
     ],
   );
   return rows[0] ? toSource(rows[0]) : null;

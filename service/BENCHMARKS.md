@@ -7,7 +7,7 @@ Synthetic calendars only: generated events and the lab's made-up booking site.
 ## The short version
 
 - **Speed is not the limit.** One worker drains 5,000 calendars in about 30 seconds; real booking sites refresh their exports every 30 minutes to 3 hours, so 5,000 calendars read every 30 minutes need under 3 reads a second.
-- **No fault opened a night.** 18 kinds of calendar fault on up to 200 calendars each, a 60-second database outage and a killed worker: 0 nights opened, 0 attempts lost, 0 jobs left claimed, in both runs.
+- **No fault opened a night.** 18 kinds of calendar fault on up to 200 calendars each, a 60-second database outage and a killed worker: 0 nights opened, 0 attempts lost, 0 jobs left claimed, in both runs here and in a third on GitHub's runner.
 - **Recovery is automatic.** About 1 to 2 seconds after a calendar fault ends; the first read about 2 seconds after the database returns; about a minute after a worker is killed, which is its lease.
 
 ## The machine
@@ -121,6 +121,27 @@ Both drills read 60 calendars that answer slowly on purpose (2 s each), so the r
 - **Database**: `docker compose stop postgres` for 60 s, then `start`. The API's readiness turned 503 during the outage and 200 again half a second after Postgres started, without restarting anything. Jobs that were running when it stopped could not save; their leases ran out during the outage, so they were taken back at once. "Every calendar read again" is mostly the drill's own slow reads: the remaining calendars, at 2 s each, 4 at a time.
 - **Worker**: `docker kill --signal KILL` on one of two workers. Its 2 jobs stayed claimed until their 60 s lease ran out, then the other worker took them back: about 66 s from the kill to the last read. That is the lease, by design (see below).
 - **"Attempts saved before / lost"** compares every attempt ID in the database before the fault with those after: none disappeared.
+
+## A second machine: GitHub's runner
+
+The same commands, run by the Benchmarks workflow on a GitHub-hosted runner ([run #1](https://github.com/brianalbert7/rental-sync/actions/runs/51056453754), started by hand on 2026-12-22, commit `13a9737`, no uncommitted changes). Its results are in that run's summary, not committed here.
+
+| | |
+|---|---|
+| Machine | AMD EPYC 9V45, 4 cores given to the runner, 15.6 GB, Ubuntu 26.04.1, Linux x64 |
+| Docker | 29.4.2, native (no VM), the same 4 cores |
+| Node | v24.24.0 |
+
+| Measure | GitHub runner | The Mac above |
+|---|---:|---:|
+| Library, read and plan end to end: 10 / 1,000 / 10,000 events | 0.063 / 6.7 / 86 ms | 0.059 / 6.1 / 72.6 ms |
+| 5,000 calendars, every one read: 1 worker / 4 workers | 42.7 s / 26 s | 29.1 s / 10.6 s |
+| 18 calendar faults: nights opened, jobs left claimed | 0, 0 | 0, 0 |
+| Recovery after each calendar fault | 0.7 to 2.5 s | 0.5 to 1.8 s |
+| Database stopped 60 s: attempts lost, API ready after start, first read, all read | 0 of 23,306, 0.5 s, 4.1 s, 30.4 s | 0 of 23,282, 0.5 s, 2.1 s, 28.4 s |
+| Worker killed: every calendar read, from the kill | 67.6 s | 66 s |
+
+The safety results are the same on both. The speed differs as it should: four cores shared by Postgres, two to five service processes and the made-up site gain less from more workers than ten cores do. The recovery times barely move, because they are set by the lease and the drills' own pace, not by the machine.
 
 ## What these numbers do not show
 

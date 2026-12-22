@@ -2,7 +2,7 @@
 
 **Nothing is deployed.** This document says how the service would be deployed, what it would cost, and what must be reviewed first. Deploying it is a separate decision that needs its own approval. Until a security review says otherwise, the service is for synthetic calendars only: do not give a deployed copy real owners' calendar links.
 
-Contents: [what runs](#what-runs) · [a release, step by step](#a-release-step-by-step) · [configuration and secrets](#configuration-and-secrets) · [option A: a container platform](#option-a-a-container-platform-and-managed-postgres) · [option B: one virtual machine](#option-b-one-virtual-machine-with-docker-compose) · [sizing](#sizing) · [what it would cost](#what-it-would-cost) · [backups and recovery](#backups-and-recovery) · [monitoring](#monitoring-in-production) · [before the first deployment](#before-the-first-deployment) · [what is not covered](#what-is-not-covered)
+Contents: [what runs](#what-runs) · [a release, step by step](#a-release-step-by-step) · [configuration and secrets](#configuration-and-secrets) · [published calendars](#published-calendars) · [option A: a container platform](#option-a-a-container-platform-and-managed-postgres) · [option B: one virtual machine](#option-b-one-virtual-machine-with-docker-compose) · [sizing](#sizing) · [what it would cost](#what-it-would-cost) · [backups and recovery](#backups-and-recovery) · [monitoring](#monitoring-in-production) · [before the first deployment](#before-the-first-deployment) · [what is not covered](#what-is-not-covered)
 
 ## What runs
 
@@ -48,6 +48,22 @@ All settings are in the table under [Run it](README.md#run-it) in README.md. The
 Each can be given as a file instead (`DATABASE_URL_FILE` and so on), which is how most platforms mount secrets. Setting both forms is refused at start.
 
 **Lab settings must not reach production.** `LAB_CALENDAR_HOST` and `LAB_CALENDAR_CA_FILE` exist only for the Docker lab. A deploy check should fail if either is set.
+
+## Published calendars
+
+Booking sites download the calendars the service publishes (`GET /calendars/{secret}.ics`, milestone 7) from the internet, without a token: the secret in the path is the credential. The rest of the API need not be public. So:
+
+- **Two kinds of traffic.** Route `/calendars/` from the internet; keep `/v1`, `/docs` and `/openapi.json` reachable only by the clients that need them (an allowlist, a private network or an identity-aware proxy). The service itself makes no difference between them, so this is the load balancer's job.
+- **Access logs.** Load balancers, proxies and CDNs log whole URLs by default, and these URLs are secrets. Turn path logging off for `/calendars/`, or log the route only. The service's own logs never hold them (tested), but it cannot see what sits in front of it.
+- **No caching on the way.** Answers say `Cache-Control: no-store`; a CDN must honour it, or one site's calendar could be served from a cache after its link was stopped.
+- **HTTPS only**, since the secret travels in every request. Sites accept `https` links.
+- **Flood protection at the edge.** A wrong secret costs one indexed lookup, and 256-bit secrets cannot be guessed, but a flood of requests is still load: rate-limit `/calendars/` per client address at the load balancer.
+- **If a link leaks**, replace it (`POST /v1/properties/{p}/calendars/{id}/link`) and give the site the new one. The old one stops at once; the events keep their IDs.
+- **One calendar per site, with the right destination.** A calendar made with `destination: null` is sent every night, so giving it to a site the service also reads sends that site its own bookings, the loop decision 16 exists to prevent. The API cannot tell; whoever hands out links must.
+- **`copiesImports`** stays off unless a site is known to re-export what it imports under new IDs. Whether Airbnb or Vrbo do is not confirmed; check with a test listing before turning it on.
+- **Watch `lastServedAt`.** A calendar a site has not downloaded for a day means the site stopped refreshing, or was given the wrong link: the other sites' bookings are not reaching it.
+
+The `outbound_calendars` table holds only hashes, so a database backup holds no working link.
 
 ## Option A: a container platform and managed Postgres
 
@@ -142,7 +158,8 @@ A checklist for the review that a real deployment needs. Each line is a decision
 - [ ] **Where the link keys live** (KMS), who can read them, and the tested rotation procedure.
 - [ ] **TLS** in front of the API; HSTS; no plain HTTP.
 - [ ] **Network**: the database private; the worker's outbound traffic limited to HTTPS (the library already refuses private and local addresses at every connection, and an egress firewall adds a second layer).
-- [ ] **Rate limiting** at the load balancer, per token.
+- [ ] **Rate limiting** at the load balancer, per token, and per address for `/calendars/`.
+- [ ] **Published calendars**: `/calendars/` the only public path, its URLs kept out of every access log on the way, no caching (see [published calendars](#published-calendars)).
 - [ ] **Backups** configured, copied off the machine, and one restore tested.
 - [ ] **Alerts** routed to a person, with a short runbook per alert.
 - [ ] **Data retention**: how long attempts and request history are kept, and a job that trims them.

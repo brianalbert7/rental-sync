@@ -24,6 +24,7 @@ import {
 } from "rental-sync";
 import { remoteCalendar } from "rental-sync/fetch";
 import { releaseId } from "../api/ids.js";
+import { outboundFor, ownCalendarIds } from "../db/outbound.js";
 import { inTransaction } from "../db/queryable.js";
 import { getSource, readLink, type Source } from "../db/sources.js";
 import { commitBlocks, type PostgresStore, recordAttempt } from "../db/store.js";
@@ -36,6 +37,7 @@ import {
   type WorkerMetrics,
   workerMetrics,
 } from "../observability/metrics.js";
+import { outboundNights } from "../outbound.js";
 import {
   claim,
   DEFAULT_RETRIES,
@@ -379,6 +381,10 @@ export class Worker {
     }
     const link = await readLink(pool, keys, source.id);
     if (link === null) throw new LeaseLost();
+    // Our own events, if a site sends them back, are recognised by these IDs.
+    const own = await ownCalendarIds(pool, source.propertyId);
+    // For a site that copies what it imports under new IDs: what we send it.
+    const sentTo = source.copiesImports ? await outboundFor(pool, source.id) : null;
     const read = this.#options.inputFor(source, link, signal);
 
     let approved = false;
@@ -455,6 +461,23 @@ export class Worker {
           store: fenced,
           propertyTimeZone: source.timeZone,
           everyMs: source.everyMinutes * 60_000,
+          ownCalendarIds: own,
+          // Always on, so that a mark made while the site was thought to copy
+          // decays after the grace period once it is not: with nothing sent,
+          // nothing new is marked, and old marks expire.
+          echoes: {
+            sent: async () => {
+              // Only what the site can have downloaded: never if it never did,
+              // and nothing while its calendar answers 503.
+              if (sentTo?.lastServedAt == null) return [];
+              const nights = await outboundNights(
+                pool,
+                sentTo,
+                this.#options.now?.() ?? new Date(),
+              );
+              return nights.neverRead > 0 ? [] : nights.ranges;
+            },
+          },
           ...(job.kind === "approve"
             ? {
                 // Only the release that was approved, and only if it is still

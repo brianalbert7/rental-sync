@@ -190,6 +190,7 @@
                           "timeZone",
                           "everyMinutes",
                           "enabled",
+                          "copiesImports",
                           "createdAt",
                           "updatedAt"
                         ],
@@ -216,6 +217,10 @@
                           },
                           "enabled": {
                             "type": "boolean"
+                          },
+                          "copiesImports": {
+                            "type": "boolean",
+                            "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                           },
                           "createdAt": {
                             "type": "string",
@@ -310,6 +315,10 @@
                   "enabled": {
                     "type": "boolean",
                     "default": true
+                  },
+                  "copiesImports": {
+                    "type": "boolean",
+                    "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                   }
                 },
                 "additionalProperties": false
@@ -353,6 +362,7 @@
                     "timeZone",
                     "everyMinutes",
                     "enabled",
+                    "copiesImports",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -379,6 +389,10 @@
                     },
                     "enabled": {
                       "type": "boolean"
+                    },
+                    "copiesImports": {
+                      "type": "boolean",
+                      "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                     },
                     "createdAt": {
                       "type": "string",
@@ -481,6 +495,7 @@
                         "timeZone",
                         "everyMinutes",
                         "enabled",
+                        "copiesImports",
                         "createdAt",
                         "updatedAt"
                       ],
@@ -507,6 +522,10 @@
                         },
                         "enabled": {
                           "type": "boolean"
+                        },
+                        "copiesImports": {
+                          "type": "boolean",
+                          "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                         },
                         "createdAt": {
                           "type": "string",
@@ -670,6 +689,10 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "copiesImports": {
+                    "type": "boolean",
+                    "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                   }
                 },
                 "additionalProperties": false,
@@ -724,6 +747,7 @@
                     "timeZone",
                     "everyMinutes",
                     "enabled",
+                    "copiesImports",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -750,6 +774,10 @@
                     },
                     "enabled": {
                       "type": "boolean"
+                    },
+                    "copiesImports": {
+                      "type": "boolean",
+                      "description": "Its site puts the nights it imports from this service into its own calendar under new IDs. Such copies are then marked, still block here, and are never published. Leave it off unless the site is known to do this."
                     },
                     "createdAt": {
                       "type": "string",
@@ -2883,6 +2911,695 @@
           }
         }
       }
+    },
+    "/v1/properties/{propertyId}/calendars": {
+      "post": {
+        "summary": "Publish a calendar for one site",
+        "tags": ["calendars"],
+        "description": "Makes a calendar of the nights this property's other calendars hold, for one site to import, and returns its secret link once. The site is never sent its own nights. Not idempotent on purpose: the answer holds a secret, which is never stored.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["destination"],
+                "properties": {
+                  "destination": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The name of the source whose site will import this calendar, so that site is never sent its own nights. Null for a calendar app or a site this service does not read.",
+                    "examples": ["vrbo"]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["calendar", "path"],
+                  "properties": {
+                    "calendar": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "propertyId",
+                        "destination",
+                        "calendarId",
+                        "createdAt",
+                        "linkChangedAt",
+                        "revokedAt",
+                        "lastServedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "propertyId": {
+                          "type": "string",
+                          "examples": ["beach-house"]
+                        },
+                        "destination": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "examples": ["vrbo"]
+                        },
+                        "calendarId": {
+                          "type": "string",
+                          "description": "Public: it is part of every event ID, and stays when the link is replaced.",
+                          "examples": ["0b5e2a6c-1f7d-4c8e-9a3b-6d2f4e8a1c5b"]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "linkChangedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "revokedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "lastServedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When a site last downloaded it, to the minute. Null if never."
+                        }
+                      },
+                      "description": "A calendar this service publishes. Its secret link is never returned again."
+                    },
+                    "path": {
+                      "type": "string",
+                      "description": "Where the calendar is served, after this service's public address. It holds the secret: shown only now, never stored, never logged. Give it to the one site it is for.",
+                      "examples": ["/calendars/rsc_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample1.ics"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It conflicts with the current state: see `code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "The property's published calendars, stopped ones included",
+        "tags": ["calendars"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "propertyId",
+                          "destination",
+                          "calendarId",
+                          "createdAt",
+                          "linkChangedAt",
+                          "revokedAt",
+                          "lastServedAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "propertyId": {
+                            "type": "string",
+                            "examples": ["beach-house"]
+                          },
+                          "destination": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "examples": ["vrbo"]
+                          },
+                          "calendarId": {
+                            "type": "string",
+                            "description": "Public: it is part of every event ID, and stays when the link is replaced.",
+                            "examples": ["0b5e2a6c-1f7d-4c8e-9a3b-6d2f4e8a1c5b"]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "linkChangedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "revokedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "lastServedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "When a site last downloaded it, to the minute. Null if never."
+                          }
+                        },
+                        "description": "A calendar this service publishes. Its secret link is never returned again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/calendars/{id}": {
+      "get": {
+        "summary": "One published calendar",
+        "tags": ["calendars"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A calendar this service publishes. Its secret link is never returned again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "propertyId",
+                    "destination",
+                    "calendarId",
+                    "createdAt",
+                    "linkChangedAt",
+                    "revokedAt",
+                    "lastServedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "propertyId": {
+                      "type": "string",
+                      "examples": ["beach-house"]
+                    },
+                    "destination": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": ["vrbo"]
+                    },
+                    "calendarId": {
+                      "type": "string",
+                      "description": "Public: it is part of every event ID, and stays when the link is replaced.",
+                      "examples": ["0b5e2a6c-1f7d-4c8e-9a3b-6d2f4e8a1c5b"]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "linkChangedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "revokedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastServedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "When a site last downloaded it, to the minute. Null if never."
+                    }
+                  },
+                  "description": "A calendar this service publishes. Its secret link is never returned again."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop a calendar",
+        "tags": ["calendars"],
+        "description": "Its link answers 404 from now on. It stays listed, and its events are still recognised if a site sends them back.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stopped."
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{propertyId}/calendars/{id}/link": {
+      "post": {
+        "summary": "Replace a calendar's secret link",
+        "tags": ["calendars"],
+        "description": "The old link stops working at once. The calendar keeps its ID, so the site sees the same events once it is given the new link.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "example": "beach-house",
+            "in": "path",
+            "name": "propertyId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["calendar", "path"],
+                  "properties": {
+                    "calendar": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "propertyId",
+                        "destination",
+                        "calendarId",
+                        "createdAt",
+                        "linkChangedAt",
+                        "revokedAt",
+                        "lastServedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "propertyId": {
+                          "type": "string",
+                          "examples": ["beach-house"]
+                        },
+                        "destination": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "examples": ["vrbo"]
+                        },
+                        "calendarId": {
+                          "type": "string",
+                          "description": "Public: it is part of every event ID, and stays when the link is replaced.",
+                          "examples": ["0b5e2a6c-1f7d-4c8e-9a3b-6d2f4e8a1c5b"]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "linkChangedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "revokedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "lastServedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When a site last downloaded it, to the minute. Null if never."
+                        }
+                      },
+                      "description": "A calendar this service publishes. Its secret link is never returned again."
+                    },
+                    "path": {
+                      "type": "string",
+                      "description": "Where the calendar is served, after this service's public address. It holds the secret: shown only now, never stored, never logged. Give it to the one site it is for.",
+                      "examples": ["/calendars/rsc_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample1.ics"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid. `errors` lists each problem.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/calendars/{file}": {
+      "get": {
+        "summary": "A published calendar, for a booking site to import",
+        "tags": ["calendars"],
+        "description": "Dates only: every event says `Not available`, with no names, sources or reasons, and nights that touch are one event. Event IDs come from the dates, so they stay the same between downloads. Never an empty file in place of an error: 503 when the nights cannot be read, or while a calendar that belongs in it has never been read.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "file",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The calendar.",
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready to take requests.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "security": [
@@ -2914,6 +3631,10 @@
     {
       "name": "properties",
       "description": "Availability and conflicts across sources."
+    },
+    {
+      "name": "calendars",
+      "description": "Calendars this service publishes for booking sites to import: dates only, one for each site, behind a secret link."
     },
     {
       "name": "health",

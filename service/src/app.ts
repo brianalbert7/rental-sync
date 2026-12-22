@@ -8,6 +8,7 @@ import { Ajv } from "ajv";
 import addFormats from "ajv-formats";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, LogController } from "fastify";
 import type { Pool } from "pg";
+import { serveCalendars } from "./api/calendars.js";
 import { ApiError, registerProblems } from "./api/problems.js";
 import { type ApiDeps, v1 } from "./api/routes.js";
 import { errors, Health, Problem } from "./api/schemas.js";
@@ -114,6 +115,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         { name: "sync", description: "Asking for a calendar to be read now." },
         { name: "history", description: "What each read found." },
         { name: "properties", description: "Availability and conflicts across sources." },
+        {
+          name: "calendars",
+          description:
+            "Calendars this service publishes for booking sites to import: dates only, one for each site, behind a secret link.",
+        },
         { name: "health", description: "For a platform's probes. No token needed." },
       ],
     },
@@ -156,6 +162,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       },
     );
     await app.register(async (scope) => v1(scope, api));
+    // Its own scope: no API token, since booking sites cannot send one.
+    await app.register(async (scope) =>
+      serveCalendars(scope, { pool: api.pool, ...(api.now ? { now: api.now } : {}) }),
+    );
     if (options.metrics) {
       const now = api.now ?? (() => new Date());
       // At most one reading at a time, and an answer within 2 s even if the

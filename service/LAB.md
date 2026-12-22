@@ -62,6 +62,16 @@ docker compose run --rm demo <scenario>
 
 **What to notice:** no failure ever opens a night. An outage, a half calendar and a cancellation all leave the nights closed. Only a complete, current read of the same calendar, after a person approves, opens one. That is the library's central rule, shown here end to end.
 
+### Both directions
+
+```bash
+docker compose run --rm demo two-way
+```
+
+The service publishes a calendar for each listing (the nights its property's *other* listings hold, dates only), and the made-up site imports it, the way a real site imports a link. The secret link goes from the API's answer to the site without being printed. The site refreshes every minute, keeps its last import when a download fails, and refuses a booking for an imported night: the command ends by trying to book Vrbo for nights sold on Airbnb, and shows it refused. Run it again after any scenario: a cancellation leaves Vrbo's calendar only after `demo approve`.
+
+The site re-exports nothing it imports; loops through sites that do are tested in process, in `test/two-way.test.ts`.
+
 ## Faults and load
 
 Beyond the scenarios, the booking site can break any calendar in each of the ways in [src/lab/faults.ts](src/lab/faults.ts): `status-503`, `status-500`, `status-429`, `status-404`, `slow`, `too-slow`, `drip`, `hang`, `sign-in`, `half`, `reset`, `empty-calendar`, `empty-body`, `garbage`, `duplicates`, `stale`, `redirect` and `huge`. It also serves generated calendars, `gen-1` to `gen-20000`, five made-up stays each, for load runs. The admin port is not published, so ask it from inside its container:
