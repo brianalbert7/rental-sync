@@ -62,6 +62,17 @@ docker compose run --rm demo <scenario>
 
 **What to notice:** no failure ever opens a night. An outage, a half calendar and a cancellation all leave the nights closed. Only a complete, current read of the same calendar, after a person approves, opens one. That is the library's central rule, shown here end to end.
 
+## Faults and load
+
+Beyond the scenarios, the booking site can break any calendar in each of the ways in [src/lab/faults.ts](src/lab/faults.ts): `status-503`, `status-500`, `status-429`, `status-404`, `slow`, `too-slow`, `drip`, `hang`, `sign-in`, `half`, `reset`, `empty-calendar`, `empty-body`, `garbage`, `duplicates`, `stale`, `redirect` and `huge`. It also serves generated calendars, `gen-1` to `gen-20000`, five made-up stays each, for load runs. The admin port is not published, so ask it from inside its container:
+
+```bash
+docker compose exec bookings node -e 'fetch("http://127.0.0.1:8080/faults/hang?listings=city-loft-airbnb",{method:"POST"}).then(r=>r.text()).then(console.log)'
+docker compose exec bookings node -e 'fetch("http://127.0.0.1:8080/faults",{method:"DELETE"}).then(r=>r.text()).then(console.log)'
+```
+
+`listings=gen` applies a fault to every generated calendar. `npm run lab:bench` uses all of this to measure load and recovery; see [BENCHMARKS.md](BENCHMARKS.md).
+
 ## How it is put together
 
 ```
@@ -171,6 +182,9 @@ The [Lab workflow](../.github/workflows/lab.yml) builds the images and runs thes
 | `migrate` exited 1 | The database is from a newer release of the service (an older checkout against newer data) | `docker compose down -v` to start fresh: lab data is synthetic |
 | The API answers 401 | The token is wrong, or the lab was reset with `down -v`, which makes a new one | `docker compose run --rm demo token` for the current one |
 | A calendar shows `incomplete` or `stale` | An `outage` or `cut-short` scenario is still in effect | `docker compose run --rm demo recover` |
+| `npm run lab:bench` stops at "Start the lab first" | The lab is not running, or not ready yet | `docker compose up --build --wait`, then run it again |
+| `npm run lab:bench` times out waiting for workers | Fewer workers came up than asked, usually for lack of memory in Docker Desktop | Give Docker at least 4 GB, or run with fewer: the runner scales back to two at the end |
+| After a benchmark, the API shows `load-…` calendars | The run stopped before its last step | `docker compose down -v && docker compose up --build --wait` for a clean lab |
 | Nights stay closed after `reset` | Bookings that vanished wait as releases, as designed | `docker compose run --rm demo approve` |
 | Grafana asks for a login | You opened an admin page; viewing needs none | The admin password: `docker compose exec grafana cat /run/secrets/grafana/admin-password` |
 | The made-up bookings are all in the past | Their dates count from the day the lab was first started, so they do not move at midnight | `docker compose down -v`, then `up`: the new lab counts from today |
@@ -206,4 +220,4 @@ The lab is not a deployment, but each part maps to one:
 | `prometheus` and the alert rules | A managed Prometheus or the platform's metrics agent, with the same rules and an Alertmanager |
 | `bookings` and lab mode | Nothing: `LAB_CALENDAR_HOST` stays unset, and only public calendars can be read |
 
-Choosing a platform and estimating its cost is a decision for later, with real numbers at the time: nothing here commits to one.
+[DEPLOYMENT.md](DEPLOYMENT.md) takes this further: two ways to deploy it, what each would cost, and what must be reviewed first. Nothing is deployed.

@@ -2,7 +2,7 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 5 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, encrypted calendar links, and a Docker lab that runs it all against a made-up booking site. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+> **Status: milestone 6 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, encrypted calendar links, a Docker lab that runs it all against a made-up booking site, a failure suite, and measured benchmarks ([BENCHMARKS.md](BENCHMARKS.md)). Nothing is deployed; [DEPLOYMENT.md](DEPLOYMENT.md) says how it would be. Do not give it real calendar links: it is built and tested for synthetic calendars only.
 
 **To try it:** `docker compose up --build --wait` in this folder, then open http://127.0.0.1:3000/docs. [LAB.md](LAB.md) explains the lab, its scenarios and what to do when something goes wrong.
 
@@ -177,5 +177,9 @@ They run against a real Postgres. With Docker running, the tests start a throwaw
 `npm run verify` type-checks, builds and tests, including the built process itself, every route against a real database, and searches every response and log line for links, tokens and guest details. Linting runs from the root (`npm run lint`), with the library's settings, in the library's CI.
 
 `npm run lab:test` tests the Docker lab end to end, with the lab running; see [LAB.md](LAB.md#tests).
+
+`test/failures.test.ts`, part of `npm test`, is the failure suite: every calendar fault in [src/lab/faults.ts](src/lab/faults.ts) read end to end over HTTPS, the database cut in the middle of reads, a worker cut off for good, 60 calendars on 4 workers under mixed faults, repeated requests, and a seeded random search for any way an unapproved release could open a night. Each compares every stored night before and after.
+
+`npm run bench:library` times the library; `npm run lab:bench` runs load and fault drills against the running lab. Both write to `bench/results/`; [BENCHMARKS.md](BENCHMARKS.md) has the numbers, the machine and how to repeat them.
 
 [LEARNING.md](LEARNING.md) explains the design, its costs, what can fail, and the ideas behind it.

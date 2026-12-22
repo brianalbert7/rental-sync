@@ -17,13 +17,19 @@ import { ConfigError, withSecretFiles } from "../src/config.js";
 import { calendarFor, type LabCalendars, labFromEnv } from "../src/feeds/lab.js";
 import {
   anchorFrom,
+  calendarsOf,
   calendarText,
+  faultOf,
+  GENERATED_MAX,
+  generatedStays,
   type LabState,
   LISTINGS,
+  listingOf,
   SCENARIOS,
 } from "../src/lab/booking-site.js";
 import { labCertificates } from "../src/lab/certificates.js";
 import { SOURCES } from "../src/lab/demo.js";
+import { EMPTY_CALENDAR, FAULTS, withDuplicates } from "../src/lab/faults.js";
 import { setup } from "../src/lab/setup.js";
 
 const dirs: string[] = [];
@@ -381,8 +387,8 @@ describe("the made-up booking site", () => {
     SCENARIOS.outage?.apply(lab);
     SCENARIOS["cut-short"]?.apply(lab);
     expect([...lab.trouble]).toEqual([
-      ["city-loft-booking", "outage"],
-      ["city-loft-airbnb", "cut-short"],
+      ["city-loft-booking", { kind: "status", status: 503, retryAfter: "60" }],
+      ["city-loft-airbnb", { kind: "half" }],
     ]);
     SCENARIOS.recover?.apply(lab);
     expect(lab.trouble.size).toBe(0);
@@ -397,5 +403,49 @@ describe("the made-up booking site", () => {
     ]);
     expect(SOURCES.map((s) => s.listing)).toEqual([...LISTINGS]);
     expect(SOURCES[0]?.link).toBe("https://bookings.example/feeds/beach-house-airbnb.ics");
+  });
+
+  it("serves generated listings for load runs, the same every time, and nothing else", () => {
+    expect(listingOf("/feeds/beach-house-airbnb.ics")).toBe("beach-house-airbnb");
+    expect(listingOf("/feeds/gen-1.ics")).toBe("gen-1");
+    expect(listingOf(`/feeds/gen-${GENERATED_MAX}.ics`)).toBe(`gen-${GENERATED_MAX}`);
+    for (const path of [
+      "/feeds/gen-0.ics",
+      "/feeds/gen-01.ics",
+      `/feeds/gen-${GENERATED_MAX + 1}.ics`,
+      "/feeds/other.ics",
+      "/feeds/gen-1.ics?x=1",
+      "/gen-1.ics",
+    ]) {
+      expect(listingOf(path)).toBeNull();
+    }
+    expect(generatedStays(42)).toEqual(generatedStays(42));
+    const reading = readFeed(calendarText(generatedStays(42), today), { propertyTimeZone: "UTC" });
+    expect(reading.status).toBe("complete");
+    expect(reading.status !== "rejected" && reading.claims).toHaveLength(5);
+  });
+
+  it("sends an older copy for a stale fault, and applies a fault for every generated listing", () => {
+    const lab = state();
+    const generated = calendarsOf(lab, "gen-7", today);
+    expect(generated?.older).toBe(calendarText(generatedStays(7).slice(0, -1), today));
+    SCENARIOS["new-booking"]?.apply(lab);
+    const named = calendarsOf(lab, "beach-house-airbnb", today);
+    expect(named?.now).toContain("lab-a3@airbnb.example");
+    expect(named?.older).not.toContain("lab-a3@airbnb.example");
+    expect(faultOf(lab, "gen-7")).toEqual({ kind: "none" });
+    lab.trouble.set("gen", FAULTS.hang as never);
+    expect(faultOf(lab, "gen-7")).toEqual({ kind: "hang" });
+    expect(faultOf(lab, "beach-house-airbnb")).toEqual({ kind: "none" });
+  });
+
+  it("writes faults the library reads as faulty, never as a smaller calendar", () => {
+    const text = calendarText(generatedStays(3), today);
+    const doubled = readFeed(withDuplicates(text), { propertyTimeZone: "UTC" });
+    expect(doubled.status).not.toBe("rejected");
+    expect(doubled.issues.length).toBeGreaterThan(0);
+    const empty = readFeed(EMPTY_CALENDAR, { propertyTimeZone: "UTC" });
+    expect(empty.status !== "rejected" && empty.claims).toEqual([]);
+    expect(Object.keys(FAULTS)).toContain("status-503");
   });
 });

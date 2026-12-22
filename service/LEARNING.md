@@ -2,7 +2,7 @@
 
 How the service is built and why, what it costs, what can go wrong, and the ideas an interviewer may ask about. It grows with each milestone. The library's own decisions are in [ARCHITECTURE.md](../ARCHITECTURE.md); this guide refers to them by number.
 
-**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability; milestone 5, the Docker lab.**
+**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability; milestone 5, the Docker lab; milestone 6, failure testing and benchmarks.**
 
 ## 1. The shape
 
@@ -425,7 +425,78 @@ It found a real bug on its first day, one that had been in the API since milesto
 
 LAB.md has the full table. In short: a setup container instead of a `.env` file (one command, nothing to leak, but `down -v` replaces the secrets); secrets as files instead of variables; a narrow lab reader instead of weakening the library; hand-written certificates instead of OpenSSL in the image; one Postgres role, where production would separate the migration owner from the service; Prometheus and real alert rules, but no Alertmanager; and Compose, not Kubernetes, because it is what a reader has and it shows the same ideas.
 
-## 8. Failure scenarios
+## 8. Milestone 6: failure testing and benchmarks
+
+The question an interviewer will ask about a sync service is not "how fast is it?" but "what happens when things break, and how do you know?". This milestone answers both, and in that order of importance.
+
+### One rule, checked from the outside
+
+Every failure test checks the same rule: **no blocked night opens unless a person approved its exact release.** The check does not trust the service's own account (a log line, a counter, an outcome saying `released: false`). It reads every stored night before the fault and after it, and compares the two sets ([test/support/ledger.ts](test/support/ledger.ts)). A night that was held and no longer is has opened, whatever the service says it did.
+
+**Interview angle: test the invariant, not the implementation.** A test that checks "the code took the error branch" breaks when the code is refactored and passes when a new path opens nights. A test that checks the invariant on the stored data keeps working, and catches paths nobody thought of.
+
+### Faults defined once
+
+[src/lab/faults.ts](src/lab/faults.ts) lists the ways a calendar link goes wrong: error statuses (503 with `Retry-After`, 500, 429, 404), slow answers inside and past the time limit, a trickling body, a connection that never answers, a sign-in page, half a file, a reset connection, an empty calendar, an empty body, something that is not a calendar, duplicated events with a reused UID, an old cached copy, a redirect, and a file far too large. The same function serves them in two places:
+
+- the **in-process suite** ([test/failures.test.ts](test/failures.test.ts)), on a local HTTPS server with the lab's certificates, read by the lab's real reader, in every CI run (about 35 s);
+- the **Docker lab**, where the made-up booking site serves them on demand and `npm run lab:bench` drives them against real containers.
+
+So the fast tests and the slow drills test the same faults, the same way. Each fault goes the whole way: TLS, HTTP, size and time limits, the library's reading, the planner, the database.
+
+### What each kind of fault does
+
+| Fault | The read | Nights | Why |
+|---|---|---|---|
+| Error status, timeout, reset, redirect, too large | `unavailable`, with its code | All kept | Nothing was read, so nothing is known |
+| Sign-in page, empty body, garbage, half a file | `rejected` (or `incomplete`) | All kept | A file that is not a whole calendar proves nothing about what is missing |
+| Empty calendar | `complete`, the whole feed vanished | Kept; releases wait | It may be real, or an incident at the site: a person decides |
+| Old cached copy | `complete`, one booking missing | Kept; one release waits | Indistinguishable from a cancellation, so treated as one |
+| Duplicated events, reused UID | `complete`, with issues | Kept, plus the extra nights the reused UID claims | Blocking too much is safe; afterwards those nights wait like any cancellation |
+| Slow but within the limit | `complete` | Normal | Only latency changes |
+
+The two "complete" faults are the interesting ones. The service *cannot* tell a stale copy from a real cancellation, so it must not try: it holds the nights and asks. That is the library's decisions 1 and 20 (only an approved release reopens a night; a release waits for a person) doing their job.
+
+### Breaking the process, not just the input
+
+- **Database cut in the middle of reads.** A TCP proxy ([test/support/proxy.ts](test/support/proxy.ts)) sits between the workers and Postgres, and the test cuts it: open connections drop, new ones are refused. The worker's commit fails, the transaction rolls back, the job is retried, and nothing is saved twice. Every attempt saved before the cut is still there afterwards, and no job stays claimed.
+- **The real thing, in the lab.** `docker compose stop postgres` for 60 s during a run of 60 calendars: no attempt lost, no night opened, the API ready again about 2 s after Postgres, the first read finished about 2 s after that, and every calendar read again within 15 s. Jobs that were running when the database stopped had their 60 s leases run out during the outage, so they were taken back at once.
+- **A worker killed.** `docker kill --signal KILL` in the middle of a run. Its jobs stay "running" until their lease runs out, then another worker takes them back: everything was read about 70 s after the kill. That number is the lease, on purpose: a shorter lease recovers faster but risks taking a job from a worker that is only slow. The fencing token makes that safe either way (a slow worker's late write is refused), so the lease is a dial between recovery time and wasted work, not between safety and speed.
+- **Concurrency.** 60 calendars on 4 workers, each with its own connections, under ten mixed faults at once: the fake site counts requests per calendar in flight, and never sees more than one.
+
+### Repeated requests
+
+Clients retry; networks duplicate. Twenty identical "sync now" requests at once, with the same idempotency key or with twenty different keys, queue one job and read the calendar once. Twenty approvals of the same release at once open it once, count it once (`rental_sync_releases_opened_total 1`), and a late approval after it opened gets 404: there is nothing left to approve.
+
+### Searching for a way to break the rule
+
+Hand-written cases only test what someone thought of. The last test **searches**: 12 seeded random runs of 30 steps over three calendars of one property. Each step either changes a feed (any mix of six made-up stays), breaks it (a dropped connection, an empty body, a sign-in page, a cut file, an empty calendar), or sends an approval that is exact, stale (a release ID seen earlier), forged (random), or misdirected (another calendar's real release). After every step the ledger is checked: any night that opened must belong to the release that step approved exactly.
+
+The generator is seeded (`mulberry32`), so a failure names its seed and step and can be repeated exactly. To check the test itself, the approval check was broken on purpose (`same = true`): the search found it on the second step of the first seed, where a stale approval opened five nights. The code was put back.
+
+**Interview angle: property-based testing.** State the property, generate many inputs, check the property after each step, and make failures reproducible. It finds the cases you did not write. The cost is a test that is harder to read than an example, so it sits beside the examples, not instead of them.
+
+### Benchmarks, and what they do not show
+
+[BENCHMARKS.md](BENCHMARKS.md) has the numbers, the machine, and the commands to repeat them. In short:
+
+- **The library** reads and plans a typical calendar (10 events) in about 0.06 ms, and a 10,000-event calendar (1.5 MB, near the size limit) in about 70 ms.
+- **The lab** drains 5,000 calendars in about 30 s with one worker (two jobs at once) and about 12 s with four (eight at once). Each job takes about 4 to 7 ms; the rest is waiting in the queue, which is what a queue is for.
+- **Recovery**: about 1 s after a calendar fault ends; about 15 s after a 60 s database outage; about 70 s after a worker is killed (the lease).
+
+What they do not show matters more. Booking sites refresh their exports every 30 minutes to 3 hours, so a calendar read every 30 minutes needs 0.6 reads a second per thousand calendars. The lab does hundreds a second, against a fake site on the same machine that answers in milliseconds. Real sites take hundreds of milliseconds, rate-limit, and fail, so real throughput is bounded by them and by politeness (back off on 429 and `Retry-After`), not by this code. And the numbers come from one laptop running everything, Postgres included, in Docker's VM: they compare configurations with each other; they do not predict a cloud bill.
+
+**Interview angle: say what a benchmark does not show.** A number without its conditions misleads. Name the machine, the workload, the bottleneck, and the limit that matters in production.
+
+### Trade-offs
+
+- **Two suites, not one.** The in-process suite is fast and runs in every build; the lab drills are slow, need Docker, and run on demand (`npm run lab:bench`, or the hand-started Benchmarks workflow). The first catches regressions; the second proves the processes, the network and the real database behave as the first assumes.
+- **Faults through the real reader, not mocks.** Slower than throwing an error from a fake, but it tests the TLS, size and time limits that a mock would skip.
+- **A small timing helper instead of a benchmark library.** Vitest 5 made its benchmark API experimental; 40 lines of median and 95th percentile are easier to explain and do not move.
+- **The lease is 60 s.** It sets worker-crash recovery at about a minute. Fine for calendars read every 30 to 60 minutes; a service with tighter deadlines would shorten it and renew more often.
+- **The bench clean-up deletes its generated rows in SQL**, because the API refuses to remove a calendar that still holds nights. That refusal is the rule under test; bypassing it only for generated `load-` rows keeps the clean-up fast without weakening the API.
+
+## 9. Failure scenarios
 
 | What happens | What the service does | Tested |
 |---|---|---|
@@ -499,6 +570,18 @@ LAB.md has the full table. In short: a setup container instead of a `.env` file 
 | A lab certificate's random serial starts with a zero byte | Was invalid DER, about one setup in 128; now never | yes, 300 certificates |
 | Setup is stopped halfway, or a certificate file is damaged | Files are written whole or not at all; a certificate that will not parse is made again | yes |
 | A lab read stalls, is cancelled, or is cut in the middle of the body | `timeout`, `cancelled` or `cut-short`, as the library reports them | yes |
+| A calendar fault of any of 17 kinds (statuses, slow, hang, sign-in page, half file, reset, empty, garbage, stale copy, redirect, too large) | Reported by its code; nothing opens; the next whole read recovers by itself | yes, each end to end over HTTPS, and as drills in the lab |
+| An old cached copy, without a booking made since | Looks like a cancellation, so the nights stay held and a release waits | yes |
+| Duplicated events and a UID reused for other dates | Reported as issues; the extra nights are blocked; afterwards they wait for approval | yes, in process and in the lab |
+| `Retry-After` on a 503 or 429 | The next scheduled read waits at least that long | yes |
+| The database is cut while a worker reads | The save fails and rolls back, the job is retried, saved once; nothing stays claimed | yes, through a proxy |
+| The database is stopped for 60 s during a run | No finished attempt lost, no night opened, every calendar read again about 15 s after it returns | yes, in the lab |
+| A worker is cut off for good while holding a job | Another worker takes it after the lease; one `lease-expired` failure recorded | yes |
+| A worker is killed (SIGKILL) during a run | Its jobs are taken back after their 60 s lease; all read about 70 s after the kill | yes, in the lab |
+| 60 calendars on 4 workers under mixed faults | Never two reads of one calendar at once; every job ends | yes |
+| 20 identical sync requests or approvals at once | One job; a release opened and counted once; a late approval gets 404 | yes |
+| Stale, forged or misdirected approvals, in random order with broken feeds | Nothing opens except the release approved exactly | yes, 12 seeded runs of 30 steps; and shown to catch a broken check |
+| The clock jumps 40 days forward during an outage | Nothing opens | yes |
 
 ## Ready for a cloud
 
@@ -512,9 +595,9 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 - **Migrations as their own command** (milestone 1), run once per release, not by every process at start, where two copies would race.
 - **Plain Postgres**, no extensions, so a managed database works.
 
-[LAB.md](LAB.md#from-the-lab-to-a-real-platform) maps each part of the Docker lab to what a platform would use. Choosing a platform and pricing it is left for when it is needed, with numbers from that time.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how it would be deployed (a container platform with managed Postgres, or one VM with Compose), what each would cost, the release steps, backups, and what must be reviewed first. It also names a gap found while writing it: readiness requires exactly this release's migrations, so a rolling release would briefly take the old API copies out of service.
 
-## 9. Questions to practise
+## 10. Questions to practise
 
 1. Why should `/healthz` not check the database? What should?
 2. What happens to in-flight requests during a rolling deploy, and how does a service avoid dropping them?
@@ -564,3 +647,13 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 46. How would you let a service reach one private host for testing without weakening its protection against server-side request forgery?
 47. In `select id::text … order by id`, which `id` is sorted? Why did no test catch it, and what did?
 48. What do `read_only`, `cap_drop: ALL` and `no-new-privileges` each prevent?
+49. How do you test that a failure can never cause a bad outcome, rather than that the code took a certain branch?
+50. Why can't the service tell a stale cached calendar from a real cancellation, and what should it do about it?
+51. What is property-based testing? Why seed the random generator, and how do you know the property test can fail at all?
+52. How would you simulate a database outage in a test without stopping the database other tests use?
+53. After a worker is killed, what decides how long its jobs wait? What do you trade by shortening it?
+54. A benchmark says 400 calendars a second. What would you ask before believing it means anything in production?
+55. Why measure queue wait and job time separately?
+56. Why keep slow end-to-end drills out of every CI run, and how do you stop them from rotting?
+57. Why does a strict "exactly these migrations" readiness check conflict with rolling deploys, and how would you fix it?
+58. What should a backup strategy for this service protect most, and why is a backup without its encryption keys useless by design?

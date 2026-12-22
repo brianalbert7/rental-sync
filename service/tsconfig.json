@@ -1,4 +1,13 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["src", "test", "test-lab", "vitest.config.ts", "vitest.lab.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "test-lab",
+    "bench",
+    "vitest.config.ts",
+    "vitest.lab.config.ts",
+    "vitest.bench.config.ts",
+    "vitest.lab-bench.config.ts"
+  ]
 }

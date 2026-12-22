@@ -1,0 +1,70 @@
+name: Benchmarks
+
+# The library benchmarks, then load runs and fault drills against the Docker
+# lab (service/BENCHMARKS.md). Only when started by hand, from the Actions
+# tab: about 20 minutes, too slow and too noisy for every push. The results
+# go to the run's summary; nothing is pushed or published.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Pinned to commits, as in ci.yml and lab.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            service/package-lock.json
+      # The library is built first: the service uses it through its package.
+      - run: npm ci --ignore-scripts && npm run build
+      - run: npm ci --ignore-scripts
+        working-directory: service
+      - run: npm run bench:library
+        working-directory: service
+      - run: docker compose up --build --wait --wait-timeout 300
+        working-directory: service
+      # The lab's secrets are made for this run and thrown away with it; masked all the same.
+      - working-directory: service
+        run: |
+          for value in \
+            "$(docker compose exec -T seed cat /lab-client/api-token)" \
+            "$(docker compose exec -T postgres cat /run/secrets/db/password)" \
+            "$(docker compose exec -T api cat /run/secrets/keys/link-keys | cut -d: -f2)"; do
+            echo "::add-mask::$value"
+          done
+      - run: npm run lab:bench
+        working-directory: service
+      - if: always()
+        working-directory: service
+        run: |
+          {
+            echo '## Results'
+            for file in bench/results/library.json bench/results/lab.json; do
+              [ -f "$file" ] || continue
+              echo "### $file"
+              echo '```json'
+              cat "$file"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        working-directory: service
+        run: docker compose ps -a && docker compose logs --no-color --tail 200
+      - if: always()
+        working-directory: service
+        run: docker compose --profile tools down -v --remove-orphans

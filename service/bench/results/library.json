@@ -1,0 +1,151 @@
+{
+  "machine": {
+    "at": "2026-12-22T04:48:27.589Z",
+    "os": "Darwin 25.6.0 arm64",
+    "cpu": "Apple M2 Pro",
+    "cores": 10,
+    "memoryGb": 16,
+    "node": "v22.14.0",
+    "docker": {
+      "version": "29.0.1",
+      "cpus": 10,
+      "memoryGb": 7.7,
+      "os": "Docker Desktop"
+    },
+    "commit": "72dccee"
+  },
+  "rows": [
+    {
+      "events": 10,
+      "bytes": 1598,
+      "step": "read the calendar",
+      "timing": {
+        "runs": 30627,
+        "medianMs": 0.048,
+        "p95Ms": 0.051,
+        "perSecond": 21034
+      }
+    },
+    {
+      "events": 10,
+      "bytes": 1598,
+      "step": "plan a first read (every block new)",
+      "timing": {
+        "runs": 298869,
+        "medianMs": 0.005,
+        "p95Ms": 0.005,
+        "perSecond": 214270
+      }
+    },
+    {
+      "events": 10,
+      "bytes": 1598,
+      "step": "plan a read with nothing changed",
+      "timing": {
+        "runs": 184744,
+        "medianMs": 0.008,
+        "p95Ms": 0.008,
+        "perSecond": 130429
+      }
+    },
+    {
+      "events": 10,
+      "bytes": 1598,
+      "step": "read and plan, end to end",
+      "timing": {
+        "runs": 25934,
+        "medianMs": 0.056,
+        "p95Ms": 0.06,
+        "perSecond": 17751
+      }
+    },
+    {
+      "events": 1000,
+      "bytes": 153968,
+      "step": "read the calendar",
+      "timing": {
+        "runs": 306,
+        "medianMs": 4.893,
+        "p95Ms": 5.263,
+        "perSecond": 204
+      }
+    },
+    {
+      "events": 1000,
+      "bytes": 153968,
+      "step": "plan a first read (every block new)",
+      "timing": {
+        "runs": 2630,
+        "medianMs": 0.527,
+        "p95Ms": 0.746,
+        "perSecond": 1897
+      }
+    },
+    {
+      "events": 1000,
+      "bytes": 153968,
+      "step": "plan a read with nothing changed",
+      "timing": {
+        "runs": 1740,
+        "medianMs": 0.832,
+        "p95Ms": 0.924,
+        "perSecond": 1202
+      }
+    },
+    {
+      "events": 1000,
+      "bytes": 153968,
+      "step": "read and plan, end to end",
+      "timing": {
+        "runs": 256,
+        "medianMs": 5.817,
+        "p95Ms": 6.188,
+        "perSecond": 172
+      }
+    },
+    {
+      "events": 10000,
+      "bytes": 1548968,
+      "step": "read the calendar",
+      "timing": {
+        "runs": 25,
+        "medianMs": 58.701,
+        "p95Ms": 70.493,
+        "perSecond": 17
+      }
+    },
+    {
+      "events": 10000,
+      "bytes": 1548968,
+      "step": "plan a first read (every block new)",
+      "timing": {
+        "runs": 181,
+        "medianMs": 7.924,
+        "p95Ms": 11.986,
+        "perSecond": 126
+      }
+    },
+    {
+      "events": 10000,
+      "bytes": 1548968,
+      "step": "plan a read with nothing changed",
+      "timing": {
+        "runs": 153,
+        "medianMs": 9.663,
+        "p95Ms": 10.458,
+        "perSecond": 103
+      }
+    },
+    {
+      "events": 10000,
+      "bytes": 1548968,
+      "step": "read and plan, end to end",
+      "timing": {
+        "runs": 21,
+        "medianMs": 71.047,
+        "p95Ms": 81.134,
+        "perSecond": 14
+      }
+    }
+  ]
+}

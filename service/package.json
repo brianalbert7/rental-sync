@@ -19,7 +19,9 @@
     "token": "node dist/token.js",
     "openapi": "npm run build && node dist/openapi.js",
     "worker": "node dist/worker.js",
-    "lab:test": "vitest run --config vitest.lab.config.ts"
+    "lab:test": "vitest run --config vitest.lab.config.ts",
+    "bench:library": "vitest run --config vitest.bench.config.ts",
+    "lab:bench": "vitest run --config vitest.lab-bench.config.ts"
   },
   "dependencies": {
     "@fastify/swagger": "9.10.0",

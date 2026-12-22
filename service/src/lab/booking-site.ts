@@ -6,12 +6,15 @@
  *
  * A second, internal port (not published) switches between demonstration
  * scenarios: a new booking, a cancellation, an outage, a cut-off file and a
- * double booking. `docker compose run --rm demo` drives it.
+ * double booking. `docker compose run --rm demo` drives it. The same port sets
+ * any fault from `faults.ts` on any listing, and the site serves generated
+ * listings for load runs: `npm run lab:bench` uses both.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
+import { FAULTS, type Fault, serveFault } from "./faults.js";
 
 const DAY = 86_400_000;
 
@@ -32,11 +35,10 @@ export const LISTINGS = [
 ] as const;
 export type Listing = (typeof LISTINGS)[number];
 
-type Trouble = "outage" | "cut-short";
-
 export interface LabState {
   readonly stays: Map<Listing, Stay[]>;
-  readonly trouble: Map<Listing, Trouble>;
+  /** What is wrong with a listing's calendar now: by listing, or `gen` for every generated one. */
+  readonly trouble: Map<string, Fault>;
   /** Scenarios applied since the last reset, in order. */
   readonly applied: string[];
 }
@@ -94,12 +96,12 @@ export const SCENARIOS: Record<string, { readonly about: string; apply(state: La
   outage: {
     about:
       "The city loft's Booking.com calendar answers 503: the read fails, every night stays held, and the source goes stale if it lasts.",
-    apply: (state) => state.trouble.set("city-loft-booking", "outage"),
+    apply: (state) => state.trouble.set("city-loft-booking", FAULTS["status-503"] as Fault),
   },
   "cut-short": {
     about:
       "The city loft's Airbnb calendar arrives cut off: the read is incomplete, and nothing it seems to drop is released.",
-    apply: (state) => state.trouble.set("city-loft-airbnb", "cut-short"),
+    apply: (state) => state.trouble.set("city-loft-airbnb", FAULTS.half as Fault),
   },
   "double-booking": {
     about:
@@ -152,6 +154,67 @@ export function anchorFrom(text: string | null, now = new Date()): Date {
   return startOfToday(now);
 }
 
+/**
+ * Generated listings, `gen-1` to `gen-20000`, for load runs: five made-up
+ * stays each, spread over the next six months, the same every time for the
+ * same number. Their UIDs and summaries say only that they are generated.
+ */
+export const GENERATED_MAX = 20_000;
+
+export function generatedStays(n: number): Stay[] {
+  return Array.from({ length: 5 }, (_, k) => {
+    const from = 1 + ((n * 7 + k * 37) % 170);
+    return {
+      uid: `gen-${n}-${k}@load.example`,
+      from,
+      to: from + 2 + ((n + k) % 4),
+      summary: "Reserved",
+    };
+  });
+}
+
+/** Which listing a path asks for, if it is one: a named one, or `gen-<n>`. */
+export function listingOf(path: string): string | null {
+  const name = /^\/feeds\/([a-z0-9-]+)\.ics$/.exec(path)?.[1];
+  if (!name) return null;
+  if ((LISTINGS as readonly string[]).includes(name)) return name;
+  const n = /^gen-([1-9]\d{0,4})$/.exec(name)?.[1];
+  return n && Number(n) <= GENERATED_MAX ? name : null;
+}
+
+/**
+ * What the site sends for `listing` now, and the older copy a "stale" fault
+ * sends: the baseline for a named listing, and the stays without the last
+ * one for a generated listing.
+ */
+export function calendarsOf(
+  state: LabState,
+  listing: string,
+  anchor: Date,
+): { now: string; older: string } | null {
+  if (listing.startsWith("gen-")) {
+    const stays = generatedStays(Number(listing.slice(4)));
+    return {
+      now: calendarText(stays, anchor),
+      older: calendarText(stays.slice(0, -1), anchor),
+    };
+  }
+  const stays = state.stays.get(listing as Listing);
+  if (!stays) return null;
+  return {
+    now: calendarText(stays, anchor),
+    older: calendarText(baseline().stays.get(listing as Listing) ?? [], anchor),
+  };
+}
+
+/** The fault for a listing: its own, else the one for every generated listing. */
+export function faultOf(state: LabState, listing: string): Fault {
+  return (
+    state.trouble.get(listing) ??
+    (listing.startsWith("gen-") ? state.trouble.get("gen") : undefined) ?? { kind: "none" }
+  );
+}
+
 function startOfToday(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }
@@ -165,21 +228,18 @@ export function main(env = process.env) {
     cert: readFileSync(env.LAB_TLS_CERT_FILE ?? "/lab/tls/bookings-cert.pem"),
   };
 
+  /** Calendar requests answered, by fault, for load runs. */
+  let served: Record<string, number> = {};
   const site = createHttps(tls, (request, response) => {
-    const listing = /^\/feeds\/([a-z-]+)\.ics$/.exec(request.url ?? "")?.[1] as Listing | undefined;
-    const stays = listing ? state.stays.get(listing) : undefined;
-    if (request.method !== "GET" || !listing || !stays) {
+    const listing = listingOf(request.url ?? "");
+    const calendars = listing ? calendarsOf(state, listing, anchor) : null;
+    if (request.method !== "GET" || !listing || !calendars) {
       response.writeHead(404).end();
       return;
     }
-    const trouble = state.trouble.get(listing);
-    if (trouble === "outage") {
-      response.writeHead(503, { "retry-after": "60" }).end("Service unavailable");
-      return;
-    }
-    const text = calendarText(stays, anchor);
-    const body = trouble === "cut-short" ? text.slice(0, Math.floor(text.length * 0.6)) : text;
-    response.writeHead(200, { "content-type": "text/calendar; charset=utf-8" }).end(body);
+    const fault = faultOf(state, listing);
+    served[fault.kind] = (served[fault.kind] ?? 0) + 1;
+    serveFault(response, fault, calendars.now, calendars.older);
   });
 
   const admin = createHttp((request, response) => {
@@ -198,6 +258,33 @@ export function main(env = process.env) {
     if (request.method === "POST" && path === "/reset") {
       state = baseline();
       return send(200, { applied: [] });
+    }
+    if (request.method === "GET" && path === "/stats") return send(200, { served });
+    if (request.method === "DELETE" && path === "/stats") {
+      served = {};
+      return send(200, { served });
+    }
+    if (request.method === "GET" && path === "/faults") {
+      return send(200, { faults: Object.fromEntries(state.trouble), names: Object.keys(FAULTS) });
+    }
+    if (request.method === "DELETE" && path === "/faults") {
+      state.trouble.clear();
+      return send(200, { faults: {} });
+    }
+    // POST /faults/<name>?listings=gen,beach-house-airbnb
+    const faulted = /^\/faults\/([a-z0-9-]+)(?:\?listings=([a-z0-9,-]+))?$/.exec(path);
+    if (request.method === "POST" && faulted) {
+      const name = faulted[1] as string;
+      const fault = Object.hasOwn(FAULTS, name) ? FAULTS[name] : undefined;
+      const listings = (faulted[2] ?? "").split(",").filter(Boolean);
+      const known = listings.every(
+        (name) => name === "gen" || listingOf(`/feeds/${name}.ics`) !== null,
+      );
+      if (!fault || listings.length === 0 || !known) {
+        return send(400, { error: "POST /faults/<name>?listings=<gen or listing,...>" });
+      }
+      for (const name of listings) state.trouble.set(name, fault);
+      return send(200, { faults: Object.fromEntries(state.trouble) });
     }
     const name = /^\/scenarios\/([a-z-]+)$/.exec(path)?.[1];
     const scenario = name ? SCENARIOS[name] : undefined;

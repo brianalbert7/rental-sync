@@ -112,14 +112,19 @@ export async function workerLab() {
     return made;
   };
 
-  const source = async (id: string, text?: string, more: { everyMinutes?: number } = {}) => {
-    await addSource(database.pool, keys, {
-      id,
-      timeZone: "America/New_York",
-      link: `https://calendar.example.com/feeds/${id.replace("/", "-")}`,
-      ...more,
-    });
-    secrets.push(...secretsOfLink(`https://calendar.example.com/feeds/${id.replace("/", "-")}`));
+  const source = async (
+    id: string,
+    text?: string,
+    {
+      link = `https://calendar.example.com/feeds/${id.replace("/", "-")}`,
+      ...more
+    }: {
+      everyMinutes?: number;
+      link?: string;
+    } = {},
+  ) => {
+    await addSource(database.pool, keys, { id, timeZone: "America/New_York", link, ...more });
+    secrets.push(...secretsOfLink(link));
     if (text !== undefined) feeds.set(id, text);
   };
 
