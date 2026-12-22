@@ -1,0 +1,305 @@
+# The Rental Sync lab: the whole service on one machine, against a made-up
+# booking site with synthetic calendars. No .env file and no secret in git:
+# the setup step makes them.
+#
+#   docker compose up --wait                      API, workers, Postgres, Prometheus
+#   docker compose --profile grafana up --wait    ... and Grafana
+#   docker compose run --rm demo                  list the demonstration scenarios
+#   docker compose down                           stop (add -v to forget everything)
+#
+# Ports are published on 127.0.0.1 only: nothing here is reachable from
+# another machine. LAB.md explains the design.
+
+name: rental-sync-lab
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+# Every container of ours: no root, no extra privileges, a read-only file
+# system, and nothing writable but a small /tmp.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m"]
+  init: true
+  logging: *logging
+
+x-service: &service
+  <<: *hardened
+  image: rental-sync-service:local
+  build: { context: .., dockerfile: service/Dockerfile, target: runtime }
+  restart: unless-stopped
+
+x-lab: &lab
+  <<: *hardened
+  image: rental-sync-service:lab
+  build: { context: .., dockerfile: service/Dockerfile, target: lab }
+
+# Secrets the setup step wrote, one folder each, read-only: a container sees
+# only the folders it needs.
+x-secret-database: &secret-database
+  type: volume
+  source: lab-state
+  target: /run/secrets/database
+  read_only: true
+  volume: { subpath: database }
+x-secret-keys: &secret-keys
+  type: volume
+  source: lab-state
+  target: /run/secrets/keys
+  read_only: true
+  volume: { subpath: keys }
+x-secret-api: &secret-api
+  type: volume
+  source: lab-state
+  target: /run/secrets/api
+  read_only: true
+  volume: { subpath: api }
+
+services:
+  setup:
+    <<: *lab
+    command: ["node", "dist/lab/setup.js"]
+    volumes: ["lab-state:/lab-state"]
+    network_mode: none
+    restart: "no"
+
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: rental_sync
+      POSTGRES_DB: rental_sync
+      POSTGRES_PASSWORD_FILE: /run/secrets/db/password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - {
+          type: volume,
+          source: lab-state,
+          target: /run/secrets/db,
+          read_only: true,
+          volume: { subpath: db },
+        }
+    # Its entrypoint starts as root to set up the data folder, then drops to
+    # the postgres user: these are the capabilities that needs, and no more.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m", "/var/run/postgresql:size=1m"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rental_sync", "-d", "rental_sync"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    restart: unless-stopped
+    logging: *logging
+
+  # Applies the migrations the database has not had, then exits. Every
+  # `up` runs it; with nothing to do it says so and exits.
+  migrate:
+    <<: *service
+    command: ["node", "dist/migrate.js"]
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database/url
+    volumes: [*secret-database]
+    networks: [data]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *service
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      METRICS_HOST: 0.0.0.0
+      DATABASE_URL_FILE: /run/secrets/database/url
+      LINK_KEYS_FILE: /run/secrets/keys/link-keys
+      API_TOKEN_HASHES_FILE: /run/secrets/api/token-hashes
+    volumes: [*secret-database, *secret-keys, *secret-api]
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [data, edge]
+    stop_grace_period: 15s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *service
+    command: ["node", "dist/worker.js"]
+    deploy: { replicas: 2 }
+    environment:
+      METRICS_HOST: 0.0.0.0
+      WORKER_CONCURRENCY: "2"
+      DATABASE_URL_FILE: /run/secrets/database/url
+      LINK_KEYS_FILE: /run/secrets/keys/link-keys
+      # Lab mode: calendars on this one host are read with the lab's own CA,
+      # and no other calendar can be read.
+      LAB_CALENDAR_HOST: bookings.example
+      LAB_CALENDAR_CA_FILE: /run/secrets/ca/ca.pem
+    volumes:
+      - *secret-database
+      - *secret-keys
+      - {
+          type: volume,
+          source: lab-state,
+          target: /run/secrets/ca,
+          read_only: true,
+          volume: { subpath: ca },
+        }
+    networks: [data, edge]
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9465/readyz"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 6
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      bookings: { condition: service_healthy }
+
+  # The made-up booking site, at https://bookings.example inside the lab.
+  bookings:
+    <<: *lab
+    command: ["node", "dist/lab/booking-site.js"]
+    environment:
+      LAB_TLS_KEY_FILE: /run/secrets/site/key.pem
+      LAB_TLS_CERT_FILE: /run/secrets/site/cert.pem
+    volumes:
+      - {
+          type: volume,
+          source: lab-state,
+          target: /run/secrets/site,
+          read_only: true,
+          volume: { subpath: site },
+        }
+    # Port 443 without root or a capability.
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }
+    networks:
+      edge: { aliases: [bookings.example] }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  # Adds the made-up properties' calendars through the API and reads them once.
+  seed:
+    <<: *lab
+    # It stays up once done, marked healthy, so `up --wait` returns only when
+    # the lab is seeded: Compose's --wait counts a finished one-shot as failed.
+    command: ["node", "dist/lab/demo.js", "seed", "--stay"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/seeded"]
+      interval: 2s
+      start_period: 120s
+      retries: 1
+    volumes: &secret-client
+      - {
+          type: volume,
+          source: lab-state,
+          target: /lab-client,
+          read_only: true,
+          volume: { subpath: client },
+        }
+    networks: [edge]
+    restart: "no"
+    depends_on:
+      api: { condition: service_healthy }
+      worker: { condition: service_healthy }
+      bookings: { condition: service_healthy }
+
+  # docker compose run --rm demo <scenario>
+  demo:
+    <<: *lab
+    profiles: [tools]
+    entrypoint: ["node", "dist/lab/demo.js"]
+    command: ["scenarios"]
+    volumes: *secret-client
+    networks: [edge]
+    depends_on:
+      seed: { condition: service_healthy }
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./lab/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./lab/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [edge]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:12.4.17@sha256:dd99fc996790aa7d70afa503d81df867f5be799277f5b63386a3e94b6f17181b
+    profiles: [grafana]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana/admin-password
+      # Anyone who can reach 127.0.0.1:3001 may look, not change.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rental-sync.json
+      # Nothing leaves the machine.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./lab/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./lab/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+      - {
+          type: volume,
+          source: lab-state,
+          target: /run/secrets/grafana,
+          read_only: true,
+          volume: { subpath: grafana },
+        }
+    ports: ["127.0.0.1:3001:3000"]
+    networks: [edge]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    depends_on:
+      prometheus: { condition: service_healthy }
+      setup: { condition: service_completed_successfully }
+
+networks:
+  # Postgres is on this network alone: no route out, and no published port.
+  data: { internal: true }
+  edge: {}
+
+volumes:
+  lab-state:
+  pgdata:
+  prometheus-data:
+  grafana-data:

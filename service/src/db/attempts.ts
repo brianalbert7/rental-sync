@@ -16,11 +16,13 @@ export async function listAttempts(
   filter: AttemptFilter,
 ): Promise<{ id: string; attempt: Attempt }[]> {
   const { rows } = await db.query<{ id: string; attempt: Attempt }>(
+    // ORDER BY names the table's column: a bare `id` would be the text in the
+    // select list, which sorts "9" after "10".
     `select id::text, attempt from attempts
      where source_id = $1
        and ($2::text is null or attempt->>'result' = $2)
-       and ($3::bigint is null or id < $3)
-     order by id desc limit $4`,
+       and ($3::bigint is null or attempts.id < $3)
+     order by attempts.id desc limit $4`,
     [sourceId, filter.result ?? null, filter.before ?? null, filter.limit + 1],
   );
   return rows;

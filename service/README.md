@@ -2,7 +2,9 @@
 
 A reference service around the Rental Sync library: the host that the library's [ARCHITECTURE.md](../ARCHITECTURE.md#fitting-it-into-an-application) describes, built once and generically, for **synthetic calendars only**.
 
-> **Status: milestone 4 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, and encrypted calendar links. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+> **Status: milestone 5 of 8.** It has a REST API with token authentication and interactive documentation at `/docs`, workers that read calendars on a schedule and carry out requests from the API, structured logs, health probes and Prometheus metrics, Postgres storage with migrations, encrypted calendar links, and a Docker lab that runs it all against a made-up booking site. Do not give it real calendar links: it is built and tested for synthetic calendars only.
+
+**To try it:** `docker compose up --build --wait` in this folder, then open http://127.0.0.1:3000/docs. [LAB.md](LAB.md) explains the lab, its scenarios and what to do when something goes wrong.
 
 ## What it will be
 
@@ -27,6 +29,8 @@ It uses the library only through its package (`"rental-sync": "file:.."`), exact
 
 ## Run it
 
+The quickest way is the [Docker lab](LAB.md). Without Docker:
+
 ```bash
 npm ci && npm run build        # the library, in the repository's root
 cd service
@@ -46,12 +50,14 @@ Then open http://127.0.0.1:3000/docs, choose **Authorize**, paste the token, and
 | `PORT` | `3000` | |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | How long a stop may take before the process exits with an error |
 | `DATABASE_URL` | | `postgres://…`. Required. Never printed |
+| `DATABASE_URL_FILE`, `LINK_KEYS_FILE`, `API_TOKEN_HASHES_FILE` | | A file holding the secret instead, as Docker and Kubernetes supply them. Not both forms of one |
 | `LINK_KEYS` | | Keys for calendar links: `1:<base64>,2:<base64>`, each 32 bytes from `openssl rand -base64 32`. New links use the highest version. Required. Never printed |
 | `API_TOKEN_HASHES` | | SHA-256 hashes of the API tokens, in hex, separated by commas. Required. Several allow a token to be replaced without downtime |
 | `WORKER_CONCURRENCY` | `4` | Calendars one worker process reads at once |
 | `METRICS_HOST` | `127.0.0.1` | Where the operations port listens |
 | `METRICS_PORT` | API `9464`, worker `9465` | Probes and `/metrics`. `0` for none |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`. Logs are JSON lines on standard output |
+| `LAB_CALENDAR_HOST`, `LAB_CALENDAR_CA_FILE` | | Worker, Docker lab only: read calendars on this one host with this CA. Unset everywhere else. See [LAB.md](LAB.md#how-the-workers-reach-a-private-address) |
 
 A bad value stops the process at once with a message that names the variable, never its value.
 
@@ -150,9 +156,11 @@ With several API processes each reports the same state: use `max()` over them, n
 | Queue falling behind | `max(rental_sync_queue_oldest_ready_seconds) > 300` | Too few workers, or jobs stuck |
 | Releases waiting | `max(rental_sync_releases_waiting) > 0` for 24 h | A person has nights to look at. Not urgent: nothing opens without them |
 | Database away | `min(rental_sync_database_up) == 0` for 1 m | Everything waits |
-| Jobs failing for good | `increase(rental_sync_jobs_ended_total{end="failed"}[1h]) > 0` | A service failure, not a calendar one: look at the `job-failed` lines |
-| Workers dying | `increase(rental_sync_leases_expired_total[1h]) > 0` | A worker was killed or stalled mid-job |
-| API errors | `sum(rate(rental_sync_http_requests_total{status=~"5.."}[5m])) / sum(rate(rental_sync_http_requests_total[5m])) > 0.01` | |
+| Jobs failing for good | `sum(increase(rental_sync_jobs_ended_total{end="failed"}[1h])) > 0` | A service failure, not a calendar one: look at the `job-failed` lines |
+| Workers dying | `sum(increase(rental_sync_leases_expired_total[1h])) > 0` | A worker was killed or stalled mid-job |
+| API errors | `sum(rate(rental_sync_http_requests_total{status=~"5.."}[5m])) / sum(rate(rental_sync_http_requests_total[5m])) > 0.01` for 5 m | More than 1% of requests fail |
+
+The same rules, ready for Prometheus, are in [lab/prometheus/alerts.yml](lab/prometheus/alerts.yml), loaded and checked by the Docker lab.
 
 A calendar that is down is not an alert on its own: sites go down, and the service waits and retries. It becomes one when it stays down long enough to be stale.
 
@@ -167,5 +175,7 @@ Calendar links are write-only: no response, error or log line ever contains one.
 They run against a real Postgres. With Docker running, the tests start a throwaway Postgres 17 container themselves and remove it afterwards. Or set `TEST_DATABASE_URL` to a server you can throw away: the tests create and drop databases in it. `TEST_POSTGRES_IMAGE` picks another image.
 
 `npm run verify` type-checks, builds and tests, including the built process itself, every route against a real database, and searches every response and log line for links, tokens and guest details. Linting runs from the root (`npm run lint`), with the library's settings, in the library's CI.
+
+`npm run lab:test` tests the Docker lab end to end, with the lab running; see [LAB.md](LAB.md#tests).
 
 [LEARNING.md](LEARNING.md) explains the design, its costs, what can fail, and the ideas behind it.

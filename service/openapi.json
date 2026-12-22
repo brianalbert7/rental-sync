@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rental Sync service",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "A reference service for the Rental Sync library, for synthetic calendars only. It never promises real-time sync, or that double bookings cannot happen: sites refresh their calendars on their own schedule."
   },
   "components": {

@@ -684,6 +684,28 @@ describe("sync history", () => {
     );
     expect(bad.statusCode).toBe(400);
   });
+
+  // Found by the Docker lab: the IDs are sent as text, and sorting by the text
+  // put attempt 9 before attempt 12, so the newest was missing from the top.
+  it("stays newest first once IDs reach two digits", async () => {
+    const api = await startApi();
+    await withSource(api);
+    for (let day = 1; day <= 12; day++) {
+      await api.store.record(
+        attempt(`2027-05-${String(day).padStart(2, "0")}T10:00:00.000Z`, {
+          sourceId: "beach/airbnb",
+        }),
+      );
+    }
+    const days: string[] = [];
+    let cursor = "";
+    do {
+      const page = (await api.call("GET", `${AIRBNB}/attempts?limit=5${cursor}`)).json();
+      days.push(...page.items.map((a: { finishedAt: string }) => a.finishedAt.slice(8, 10)));
+      cursor = page.nextCursor ? `&cursor=${page.nextCursor}` : "";
+    } while (cursor);
+    expect(days).toEqual(Array.from({ length: 12 }, (_, i) => String(12 - i).padStart(2, "0")));
+  });
 });
 
 describe("availability and conflicts", () => {

@@ -5,6 +5,8 @@
  * settings hold secrets.
  */
 
+import { readFileSync } from "node:fs";
+
 export interface Config {
   /** Where to listen. `127.0.0.1` unless told otherwise: the API holds calendar links. */
   readonly host: string;
@@ -30,6 +32,37 @@ export class ConfigError extends Error {
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
+
+/** Settings that hold secrets. Each may instead name a file, as `NAME_FILE`. */
+export const SECRET_SETTINGS = ["DATABASE_URL", "LINK_KEYS", "API_TOKEN_HASHES"] as const;
+
+/**
+ * The environment, with each secret read from its `_FILE` if one is named:
+ * Docker's and Kubernetes's way to give a secret as a mounted file, so it is
+ * not in the environment, where `docker inspect` and crash reports show it.
+ * Setting both forms is an error: which one wins would be a guess.
+ */
+export function withSecretFiles(
+  env: Env,
+  read: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): Env {
+  const resolved: Record<string, string | undefined> = { ...env };
+  for (const name of SECRET_SETTINGS) {
+    const path = env[`${name}_FILE`];
+    if (path === undefined) continue;
+    if (env[name] !== undefined) {
+      throw new ConfigError(`Set ${name} or ${name}_FILE, not both.`);
+    }
+    let value: string;
+    try {
+      value = read(path);
+    } catch {
+      throw new ConfigError(`${name}_FILE names a file that cannot be read.`);
+    }
+    resolved[name] = value.trim();
+  }
+  return resolved;
+}
 
 export function loadConfig(env: Env): Config {
   return {

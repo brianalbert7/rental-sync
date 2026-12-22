@@ -1,0 +1,14 @@
+# The image build sees only what is listed here. Everything else, above all
+# private/, .env files, .git and test fixtures, never reaches the builder.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!service/package.json
+!service/package-lock.json
+!service/tsconfig.json
+!service/tsconfig.build.json
+!service/src/
+!service/migrations/

@@ -1,0 +1,59 @@
+# The alerts in service/README.md, "What to alert on". The lab has no
+# Alertmanager: firing alerts show at http://127.0.0.1:9090/alerts.
+# `npm run lab:test` checks this file with promtool.
+groups:
+  - name: rental-sync
+    rules:
+      - alert: NoWorker
+        expr: max(rental_sync_workers_alive) == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: No worker is alive. Calendars are not read, and new bookings elsewhere are not blocked.
+
+      - alert: CalendarsStale
+        expr: max(rental_sync_sources{freshness="stale"}) > 0
+        labels: { severity: page }
+        annotations:
+          summary: A calendar has been unreadable longer than its limit. Its nights stay held; new bookings there may be missed.
+
+      - alert: QueueFallingBehind
+        expr: max(rental_sync_queue_oldest_ready_seconds) > 300
+        labels: { severity: ticket }
+        annotations:
+          summary: A job has waited more than 5 minutes. Too few workers, or jobs are stuck.
+
+      - alert: ReleasesWaiting
+        expr: max(rental_sync_releases_waiting) > 0
+        for: 24h
+        labels: { severity: ticket }
+        annotations:
+          summary: A person has nights to look at. Not urgent, as nothing opens without them.
+
+      - alert: DatabaseAway
+        expr: min(rental_sync_database_up) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: The API cannot reach the database. Everything waits.
+
+      - alert: JobsFailing
+        expr: sum(increase(rental_sync_jobs_ended_total{end="failed"}[1h])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: Jobs failed for good. A service failure, not a calendar one; see the job-failed log lines.
+
+      - alert: WorkersDying
+        expr: sum(increase(rental_sync_leases_expired_total[1h])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: A worker was killed or stalled in the middle of a job.
+
+      - alert: ApiErrors
+        expr: >
+          sum(rate(rental_sync_http_requests_total{status=~"5.."}[5m]))
+          / sum(rate(rental_sync_http_requests_total[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: More than 1% of API requests fail with a server error.

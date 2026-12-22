@@ -1,0 +1,78 @@
+name: Lab
+
+# The Docker Compose lab, built and tested end to end: the image, every
+# container's health and lockdown, each demonstration scenario through the
+# public API, Prometheus and Grafana, logs searched for secrets, and recovery
+# from a database restart and a killed worker. Nothing is pushed to a registry.
+on:
+  push:
+    branches: [main]
+    paths:
+      [
+        "service/**",
+        "src/**",
+        "package.json",
+        "package-lock.json",
+        "tsconfig*.json",
+        ".dockerignore",
+        ".github/workflows/lab.yml",
+      ]
+  pull_request:
+    paths:
+      [
+        "service/**",
+        "src/**",
+        "package.json",
+        "package-lock.json",
+        "tsconfig*.json",
+        ".dockerignore",
+        ".github/workflows/lab.yml",
+      ]
+  # Path filters skip unrelated changes, so this check must never be made required.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      # Pinned to commits, as in ci.yml. The images are pinned to digests in
+      # service/Dockerfile and service/compose.yaml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker version --format 'Docker {{.Server.Version}}' && docker compose version
+      - run: docker compose --profile grafana up --build --wait --wait-timeout 300
+      # The lab's secrets are made for this run and thrown away with it. Masked
+      # all the same, so no log of this run can show one, even if the test
+      # that searches the logs for them is the one that failed.
+      - run: |
+          for value in \
+            "$(docker compose exec -T seed cat /lab-client/api-token)" \
+            "$(docker compose exec -T postgres cat /run/secrets/db/password)" \
+            "$(docker compose exec -T api cat /run/secrets/keys/link-keys | cut -d: -f2)"; do
+            echo "::add-mask::$value"
+          done
+      # Only to run the test file: the lab itself is in the containers.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: service/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run lab:test
+      # The secrets are masked above.
+      - if: failure()
+        run: docker compose --profile grafana --profile tools ps -a && docker compose --profile grafana logs --no-color
+      - if: always()
+        run: docker compose --profile grafana --profile tools down -v --remove-orphans

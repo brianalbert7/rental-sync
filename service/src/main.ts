@@ -5,7 +5,7 @@
 
 import { TokenVerifier } from "./api/tokens.js";
 import { buildApp, isReady, readiness } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, withSecretFiles } from "./config.js";
 import { readMigrations } from "./db/migrations.js";
 import { createPool, databaseUrl } from "./db/pool.js";
 import { PostgresStore } from "./db/store.js";
@@ -24,7 +24,7 @@ process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
 
 try {
-  const env = process.env;
+  const env = withSecretFiles(process.env);
   const config = loadConfig(env);
   // Every setting is checked before anything connects.
   const keys = Keyring.fromEnv(env.LINK_KEYS);

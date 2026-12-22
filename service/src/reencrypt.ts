@@ -3,6 +3,7 @@
  * link with it. Then the old key can be removed.
  */
 
+import { withSecretFiles } from "./config.js";
 import { assertSchemaCurrent } from "./db/migrations.js";
 import { createPool, databaseUrl } from "./db/pool.js";
 import { reencryptLinks } from "./db/sources.js";
@@ -10,8 +11,9 @@ import { describeFailure } from "./errors.js";
 import { Keyring } from "./links.js";
 
 try {
-  const keys = Keyring.fromEnv(process.env.LINK_KEYS);
-  const pool = createPool(databaseUrl(process.env), { max: 1 });
+  const env = withSecretFiles(process.env);
+  const keys = Keyring.fromEnv(env.LINK_KEYS);
+  const pool = createPool(databaseUrl(env), { max: 1 });
   try {
     await assertSchemaCurrent(pool);
     const changed = await reencryptLinks(pool, keys);

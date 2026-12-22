@@ -1,6 +1,6 @@
 {
   "name": "rental-sync-service",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "A reference service around the Rental Sync library, for synthetic calendars.",
   "license": "MIT",
@@ -18,7 +18,8 @@
     "reencrypt": "node dist/reencrypt.js",
     "token": "node dist/token.js",
     "openapi": "npm run build && node dist/openapi.js",
-    "worker": "node dist/worker.js"
+    "worker": "node dist/worker.js",
+    "lab:test": "vitest run --config vitest.lab.config.ts"
   },
   "dependencies": {
     "@fastify/swagger": "9.10.0",

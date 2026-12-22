@@ -2,7 +2,7 @@
 
 How the service is built and why, what it costs, what can go wrong, and the ideas an interviewer may ask about. It grows with each milestone. The library's own decisions are in [ARCHITECTURE.md](../ARCHITECTURE.md); this guide refers to them by number.
 
-**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability.**
+**Covered so far: milestone 0, the skeleton; milestone 1, Postgres storage; milestone 2, the REST API; milestone 3, workers and the job queue; milestone 4, observability; milestone 5, the Docker lab.**
 
 ## 1. The shape
 
@@ -365,7 +365,67 @@ Probes and metrics are served on `METRICS_PORT`, not the API's port, in both pro
 - **A log shipper or dashboards.** Logs go to standard output and metrics to a port: what to collect them with is the platform's choice (milestone 5 runs Prometheus locally in Docker Compose).
 - **Alerts as configuration.** The README lists the rules in PromQL; loading them into Alertmanager is deployment, which is not done here.
 
-## 7. Failure scenarios
+## 7. Milestone 5: the Docker lab
+
+[LAB.md](LAB.md) is the manual: how to start the lab, the scenarios, the services, and what to do when something goes wrong. This chapter is about the decisions behind it.
+
+### One image, two targets, built in stages
+
+The [Dockerfile](Dockerfile) has three stages. `build` installs everything, dev tools included, and compiles the library and the service. `runtime` starts again from the bare Node image and copies in only the compiled JavaScript, the production dependencies and the migrations. `lab` adds the made-up booking site and the demo tools on top of `runtime`.
+
+A multi-stage build keeps the compiler, the tests and the dev dependencies out of what runs: less to download, and less for an attacker to use. The production image also loses npm and corepack, which a running service never needs. The files belong to root and the process runs as `node`, so a compromised process cannot rewrite its own code. Lock files are copied before the source, so changing code does not reinstall dependencies: Docker's layer cache does the rest.
+
+`.dockerignore` is written as an allowlist (`*`, then `!` for the few files the build needs) rather than a list of things to leave out. A list of exclusions fails open: a new secret file nobody thought to list goes into the build. An allowlist fails closed. The lab test lists every file in the image to prove it.
+
+**Interview angle: why pin images by digest?** `node:24-alpine` is a moving label: tomorrow it may be a different image, built from different packages. `@sha256:…` names exactly one image, forever, so a build is repeatable and a compromised tag cannot change what is shipped. Updating is then a deliberate change in a commit, which a reviewer sees.
+
+### Start order, and health checks that mean something
+
+Compose's `depends_on` can wait for three things: that a container started, that it is healthy, or that it finished successfully. The lab uses the last two: Postgres must be healthy before `migrate` runs; `migrate` must have exited 0 before the API and workers start; the API and workers must be healthy before the seed adds calendars. A health check that only asks "is the process there?" would let the API start against an unmigrated database. These checks ask the same question as the probes: is it ready to work?
+
+Migrations run as their own one-shot service, on every `up`, never inside the API's start. Two API copies starting together would otherwise race to migrate (milestone 1). Running it every time is safe because `migrate` is idempotent: with nothing to apply, it says so and exits.
+
+One snag: `docker compose up --wait` counts a one-shot container that has finished as a failure, unless another service depends on it. So the seed, once done, writes a marker, marks itself healthy and idles. It is a small cost (a few megabytes) for one command that returns only when the lab is truly ready.
+
+### Secrets without a `.env` file
+
+A lab that needs a hand-written `.env` file is a lab that fails for half its readers, and a `.env` file is the secret most often committed by mistake. So a `setup` container makes every secret on the first `up`: random bytes from Node's `crypto`, written once to a volume and kept on later runs. Kept matters: Postgres sets its password only when it first creates its data, so a new password on the second `up` would lock everything out.
+
+Each secret reaches its user as a file (`DATABASE_URL_FILE` and so on), and each container mounts only its own folder of the volume, read-only. A container's environment shows up in `docker inspect`, in orchestration dashboards, and in some crash reports; a file does not. The service learned to read both forms, so a platform that only offers environment variables still works.
+
+### Reaching a private address without weakening the library
+
+The library refuses every private address, on purpose: it is the defence against server-side request forgery (ARCHITECTURE.md). Inside Compose, the booking site has a private address. The easy fix would be a switch that turns the check off. Then one mistaken setting in production would let any calendar link reach the database, the cloud's metadata service, or anything else on the network.
+
+Instead the worker has a narrow second reader, on only when `LAB_CALENDAR_HOST` names a host. It reads that one host, on port 443, trusting only the lab's own CA, and follows no redirects. While it is on, every other link is refused, so the lab can read no real calendar even if someone adds one. With it off, every link goes through the library, whose code is unchanged. The decision is about blast radius: if the lab setting leaked into production, it would let the worker reach one named host, not the whole network.
+
+The review found where a second HTTPS client drifts from the first. The library says `rejectUnauthorized: true` outright, so `NODE_TLS_REJECT_UNAUTHORIZED=0`, a common debugging switch, cannot turn certificate checks off; the first lab reader left it to the default. The library also retries a 408, honours `Retry-After`, refuses compressed bodies and checks a declared size before reading. The lab reader now copies each rule, with a test for each, side by side with the library's. Copying has a cost: the two must be kept in step. Exporting the library's internals would have changed its public API, which this project keeps stable.
+
+The booking site is HTTPS, not plain HTTP, so the workers exercise the same TLS path as for Airbnb. The CA is made at setup with Node's `crypto`. Node can sign but cannot build a certificate, so about a hundred lines write the X.509 structure in DER by hand. The CA's private key is never saved: once it has signed the site's certificate it is thrown away, so nothing can sign another certificate the workers would trust. For the same reason it cannot sign a replacement, so both last ten years.
+
+Hand-written encodings hide rare bugs. The review found one: DER writes an integer in the fewest bytes, so a serial number whose random first byte came out as zero, followed by a byte below 0x80, had one byte too many, and OpenSSL refused the certificate. That is about one certificate in 256, so one lab in 128 would have failed to start, and CI would have failed at random. The serial now always starts with a set bit, and a test makes 300 certificates. **Interview angle:** a test that passes once proves little about code that uses random input; run it many times, or control the randomness.
+
+### Containers that cannot do much
+
+Every container of ours runs as a non-root user, with a read-only file system, every Linux capability dropped, and `no-new-privileges`. Postgres needs a few capabilities at start, to set up its data folder as root before dropping to its own user: it keeps exactly those five. The booking site must listen on port 443, which normally needs root or the `NET_BIND_SERVICE` capability; a per-container sysctl lowers the privileged-port limit for that container's network only, so it needs neither.
+
+Postgres sits alone on an `internal` network: no route out, and no published port. Everything published is bound to `127.0.0.1`, not `0.0.0.0`, so nothing in the lab can be reached from another machine on the same Wi-Fi.
+
+**Interview angle: defence in depth.** No single setting here is the protection. If the API had a remote-code-execution bug, the attacker would find no root, no package manager, no writable code, no capabilities, and no route from the API to anything but Postgres and the booking site. Each layer limits what the failure of another costs.
+
+### Testing the stack, not just the code
+
+The unit and integration tests (milestones 1 to 4) prove the code against a real Postgres. They cannot prove that the image starts, that the health checks are right, that Prometheus finds the workers, or that the logs of every container are clean. [test-lab/stack.test.ts](test-lab/stack.test.ts) does, against the running containers, in CI on every change: it runs each scenario through the public API, restarts Postgres under the running service, kills a worker, and runs `up` a second time.
+
+It found a real bug on its first day, one that had been in the API since milestone 2. The history route asked Postgres for `select id::text, … order by id desc`. In `ORDER BY`, a bare name refers first to the select list, so it sorted the IDs as *text*: "9" comes after "10". Until a source had ten attempts, text order and number order agree, and no test had ever recorded ten for one source. The lab records an attempt every few seconds, and within a minute the newest attempts went missing from the top of the list. The fix names the table's column (`order by attempts.id`), and a test now records twelve.
+
+**Interview angle: why tests with small data miss bugs.** Many bugs only appear past a size or a boundary: a tenth row, a second page, a full disk, a year change. Unit tests tend to use the least data that shows a feature, which is exactly the data that hides boundary bugs. Running the real system for a while, with realistic volumes, finds what a careful test suite missed.
+
+### Trade-offs
+
+LAB.md has the full table. In short: a setup container instead of a `.env` file (one command, nothing to leak, but `down -v` replaces the secrets); secrets as files instead of variables; a narrow lab reader instead of weakening the library; hand-written certificates instead of OpenSSL in the image; one Postgres role, where production would separate the migration owner from the service; Prometheus and real alert rules, but no Alertmanager; and Compose, not Kubernetes, because it is what a reader has and it shows the same ideas.
+
+## 8. Failure scenarios
 
 | What happens | What the service does | Tested |
 |---|---|---|
@@ -425,6 +485,20 @@ Probes and metrics are served on `METRICS_PORT`, not the API's port, in both pro
 | A request for an unknown URL | Counted as `route="unmatched"`: no new series per URL | yes |
 | A link, a token or a guest's name reaching a log | The check that ends every API and worker test fails | yes |
 | Too many test files at once | Was Postgres error 53300, too many connections; the tests now run four files at a time | yes |
+| A source has ten or more attempts | Was: the history listed them in text order, so the newest went missing from the top. Now sorted by number | yes, twelve attempts (found by the Docker lab) |
+| Postgres restarts under the running lab | The API and workers reconnect on their own, without a restart; the next sync works | yes, in the lab |
+| A worker container is killed | The other carries on; `up` brings it back | yes, in the lab |
+| `docker compose up` a second time | Secrets and data are kept; migrations have nothing to do | yes, in the lab |
+| A secret is set both as a variable and as a file | The process exits 1, naming the setting | yes |
+| A calendar host other than the lab's, in lab mode | Read by the library, with all its checks | yes |
+| The booking site presents a certificate from another CA | Refused (`network`): only the lab's CA is trusted | yes |
+| The lab's booking site redirects | Not followed: reported as an HTTP failure | yes |
+| Midnight passes while the lab runs | Was: the made-up bookings, counted from today, all moved by a day, and the service rightly held every old night as a release. Now they count from the lab's first day | yes, found by the stack test after midnight |
+| A real calendar link is added in the lab | Refused at every read (`host-not-allowed`): lab mode reads only its own site | yes |
+| `NODE_TLS_REJECT_UNAUTHORIZED=0` is set on a worker | Ignored: certificate checks are on outright, as in the library | yes |
+| A lab certificate's random serial starts with a zero byte | Was invalid DER, about one setup in 128; now never | yes, 300 certificates |
+| Setup is stopped halfway, or a certificate file is damaged | Files are written whole or not at all; a certificate that will not parse is made again | yes |
+| A lab read stalls, is cancelled, or is cut in the middle of the body | `timeout`, `cancelled` or `cut-short`, as the library reports them | yes |
 
 ## Ready for a cloud
 
@@ -434,12 +508,13 @@ Nothing is deployed, and nothing costs money. But the service is built so that d
 - **No state in the process.** Everything will live in Postgres, so any number of copies can run and any can be stopped.
 - **Logs to standard output** as JSON lines (from milestone 2), which every platform collects.
 - **Health endpoints and SIGTERM handling** for the platform's probes and deploys, and **metrics** on an operations port for Prometheus (milestone 4).
+- **An image** that runs as non-root on a read-only file system, and **secrets read from files**, as platforms mount them (milestone 5).
 - **Migrations as their own command** (milestone 1), run once per release, not by every process at start, where two copies would race.
 - **Plain Postgres**, no extensions, so a managed database works.
 
-A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their costs.
+[LAB.md](LAB.md#from-the-lab-to-a-real-platform) maps each part of the Docker lab to what a platform would use. Choosing a platform and pricing it is left for when it is needed, with numbers from that time.
 
-## 8. Questions to practise
+## 9. Questions to practise
 
 1. Why should `/healthz` not check the database? What should?
 2. What happens to in-flight requests during a rolling deploy, and how does a service avoid dropping them?
@@ -480,3 +555,12 @@ A short `DEPLOYMENT.md` in milestone 5 will map this to real platforms and their
 37. Why report a gauge as absent rather than zero when it cannot be read?
 38. How does a request ID let you follow a request across processes? Why check one that a client sends?
 39. Why can an `error` event crash a Node process, and how did it nearly crash this one on a database blip?
+40. What does a multi-stage Docker build keep out of the final image, and why does it matter?
+41. Why pin a container image by digest rather than by tag?
+42. Why should `.dockerignore` be an allowlist?
+43. Why pass secrets to a container as files rather than environment variables?
+44. What does `depends_on: condition: service_healthy` give you that plain `depends_on` does not? What makes a health check meaningful?
+45. Why run migrations as a separate one-shot step, and why must that step be idempotent?
+46. How would you let a service reach one private host for testing without weakening its protection against server-side request forgery?
+47. In `select id::text … order by id`, which `id` is sorted? Why did no test catch it, and what did?
+48. What do `read_only`, `cap_drop: ALL` and `no-new-privileges` each prevent?
