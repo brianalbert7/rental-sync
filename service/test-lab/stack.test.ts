@@ -25,6 +25,8 @@ const compose = (...args: string[]) =>
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 240_000,
+    // `logs` after a load run (npm run lab:bench) is tens of megabytes.
+    maxBuffer: 512 * 1024 * 1024,
   });
 const docker = (...args: string[]) =>
   execFileSync("docker", args, {

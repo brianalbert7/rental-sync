@@ -1,6 +1,6 @@
 {
   "machine": {
-    "at": "2026-12-22T04:48:27.589Z",
+    "at": "2026-12-22T05:23:36.899Z",
     "os": "Darwin 25.6.0 arm64",
     "cpu": "Apple M2 Pro",
     "cores": 10,
@@ -12,7 +12,8 @@
       "memoryGb": 7.7,
       "os": "Docker Desktop"
     },
-    "commit": "72dccee"
+    "commit": "01ef90f",
+    "uncommittedChanges": false
   },
   "rows": [
     {
@@ -20,10 +21,10 @@
       "bytes": 1598,
       "step": "read the calendar",
       "timing": {
-        "runs": 30627,
+        "runs": 30624,
         "medianMs": 0.048,
-        "p95Ms": 0.051,
-        "perSecond": 21034
+        "p95Ms": 0.052,
+        "perSecond": 21053
       }
     },
     {
@@ -31,7 +32,7 @@
       "bytes": 1598,
       "step": "plan a first read (every block new)",
       "timing": {
-        "runs": 298869,
+        "runs": 299827,
         "medianMs": 0.005,
         "p95Ms": 0.005,
         "perSecond": 214270
@@ -42,10 +43,10 @@
       "bytes": 1598,
       "step": "plan a read with nothing changed",
       "timing": {
-        "runs": 184744,
+        "runs": 183216,
         "medianMs": 0.008,
         "p95Ms": 0.008,
-        "perSecond": 130429
+        "perSecond": 129735
       }
     },
     {
@@ -53,10 +54,10 @@
       "bytes": 1598,
       "step": "read and plan, end to end",
       "timing": {
-        "runs": 25934,
-        "medianMs": 0.056,
-        "p95Ms": 0.06,
-        "perSecond": 17751
+        "runs": 25796,
+        "medianMs": 0.057,
+        "p95Ms": 0.061,
+        "perSecond": 17686
       }
     },
     {
@@ -64,10 +65,10 @@
       "bytes": 153968,
       "step": "read the calendar",
       "timing": {
-        "runs": 306,
-        "medianMs": 4.893,
-        "p95Ms": 5.263,
-        "perSecond": 204
+        "runs": 304,
+        "medianMs": 4.919,
+        "p95Ms": 5.339,
+        "perSecond": 203
       }
     },
     {
@@ -75,10 +76,10 @@
       "bytes": 153968,
       "step": "plan a first read (every block new)",
       "timing": {
-        "runs": 2630,
-        "medianMs": 0.527,
-        "p95Ms": 0.746,
-        "perSecond": 1897
+        "runs": 2598,
+        "medianMs": 0.531,
+        "p95Ms": 0.759,
+        "perSecond": 1882
       }
     },
     {
@@ -86,10 +87,10 @@
       "bytes": 153968,
       "step": "plan a read with nothing changed",
       "timing": {
-        "runs": 1740,
-        "medianMs": 0.832,
-        "p95Ms": 0.924,
-        "perSecond": 1202
+        "runs": 1716,
+        "medianMs": 0.845,
+        "p95Ms": 0.956,
+        "perSecond": 1183
       }
     },
     {
@@ -97,10 +98,10 @@
       "bytes": 153968,
       "step": "read and plan, end to end",
       "timing": {
-        "runs": 256,
-        "medianMs": 5.817,
-        "p95Ms": 6.188,
-        "perSecond": 172
+        "runs": 254,
+        "medianMs": 5.855,
+        "p95Ms": 6.419,
+        "perSecond": 171
       }
     },
     {
@@ -109,8 +110,8 @@
       "step": "read the calendar",
       "timing": {
         "runs": 25,
-        "medianMs": 58.701,
-        "p95Ms": 70.493,
+        "medianMs": 60.32,
+        "p95Ms": 73.758,
         "perSecond": 17
       }
     },
@@ -119,10 +120,10 @@
       "bytes": 1548968,
       "step": "plan a first read (every block new)",
       "timing": {
-        "runs": 181,
-        "medianMs": 7.924,
-        "p95Ms": 11.986,
-        "perSecond": 126
+        "runs": 176,
+        "medianMs": 8.064,
+        "p95Ms": 12.536,
+        "perSecond": 124
       }
     },
     {
@@ -130,10 +131,10 @@
       "bytes": 1548968,
       "step": "plan a read with nothing changed",
       "timing": {
-        "runs": 153,
-        "medianMs": 9.663,
-        "p95Ms": 10.458,
-        "perSecond": 103
+        "runs": 150,
+        "medianMs": 9.819,
+        "p95Ms": 11.028,
+        "perSecond": 102
       }
     },
     {
@@ -142,8 +143,8 @@
       "step": "read and plan, end to end",
       "timing": {
         "runs": 21,
-        "medianMs": 71.047,
-        "p95Ms": 81.134,
+        "medianMs": 70.856,
+        "p95Ms": 85.892,
         "perSecond": 14
       }
     }

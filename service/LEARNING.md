@@ -460,8 +460,8 @@ The two "complete" faults are the interesting ones. The service *cannot* tell a 
 ### Breaking the process, not just the input
 
 - **Database cut in the middle of reads.** A TCP proxy ([test/support/proxy.ts](test/support/proxy.ts)) sits between the workers and Postgres, and the test cuts it: open connections drop, new ones are refused. The worker's commit fails, the transaction rolls back, the job is retried, and nothing is saved twice. Every attempt saved before the cut is still there afterwards, and no job stays claimed.
-- **The real thing, in the lab.** `docker compose stop postgres` for 60 s during a run of 60 calendars: no attempt lost, no night opened, the API ready again about 2 s after Postgres, the first read finished about 2 s after that, and every calendar read again within 15 s. Jobs that were running when the database stopped had their 60 s leases run out during the outage, so they were taken back at once.
-- **A worker killed.** `docker kill --signal KILL` in the middle of a run. Its jobs stay "running" until their lease runs out, then another worker takes them back: everything was read about 70 s after the kill. That number is the lease, on purpose: a shorter lease recovers faster but risks taking a job from a worker that is only slow. The fencing token makes that safe either way (a slow worker's late write is refused), so the lease is a dial between recovery time and wasted work, not between safety and speed.
+- **The real thing, in the lab.** `docker compose stop postgres` for 60 s during a run of 60 calendars: no attempt lost, no night opened, the API ready again half a second after Postgres started, and the first read finished about 2 s after that. The rest followed at the drill's own pace (each read takes 2 s on purpose). Jobs that were running when the database stopped had their 60 s leases run out during the outage, so they were taken back at once.
+- **A worker killed.** `docker kill --signal KILL` in the middle of a run. Its jobs stay "running" until their lease runs out, then another worker takes them back: everything was read about 66 s after the kill. That number is the lease, on purpose: a shorter lease recovers faster but risks taking a job from a worker that is only slow. The fencing token makes that safe either way (a slow worker's late write is refused), so the lease is a dial between recovery time and wasted work, not between safety and speed.
 - **Concurrency.** 60 calendars on 4 workers, each with its own connections, under ten mixed faults at once: the fake site counts requests per calendar in flight, and never sees more than one.
 
 ### Repeated requests
@@ -481,8 +481,8 @@ The generator is seeded (`mulberry32`), so a failure names its seed and step and
 [BENCHMARKS.md](BENCHMARKS.md) has the numbers, the machine, and the commands to repeat them. In short:
 
 - **The library** reads and plans a typical calendar (10 events) in about 0.06 ms, and a 10,000-event calendar (1.5 MB, near the size limit) in about 70 ms.
-- **The lab** drains 5,000 calendars in about 30 s with one worker (two jobs at once) and about 12 s with four (eight at once). Each job takes about 4 to 7 ms; the rest is waiting in the queue, which is what a queue is for.
-- **Recovery**: about 1 s after a calendar fault ends; about 15 s after a 60 s database outage; about 70 s after a worker is killed (the lease).
+- **The lab** drains 5,000 calendars in about 29 s with one worker (two jobs at once) and about 11 s with four (eight at once). Each job takes about 4 to 6 ms; the rest is waiting in the queue, which is what a queue is for.
+- **Recovery**: 1 to 2 s after a calendar fault ends; the first read about 2 s after a 60 s database outage ends; about 66 s after a worker is killed (the lease). Two runs gave nearly the same numbers.
 
 What they do not show matters more. Booking sites refresh their exports every 30 minutes to 3 hours, so a calendar read every 30 minutes needs 0.6 reads a second per thousand calendars. The lab does hundreds a second, against a fake site on the same machine that answers in milliseconds. Real sites take hundreds of milliseconds, rate-limit, and fail, so real throughput is bounded by them and by politeness (back off on 429 and `Retry-After`), not by this code. And the numbers come from one laptop running everything, Postgres included, in Docker's VM: they compare configurations with each other; they do not predict a cloud bill.
 
@@ -570,14 +570,14 @@ What they do not show matters more. Booking sites refresh their exports every 30
 | A lab certificate's random serial starts with a zero byte | Was invalid DER, about one setup in 128; now never | yes, 300 certificates |
 | Setup is stopped halfway, or a certificate file is damaged | Files are written whole or not at all; a certificate that will not parse is made again | yes |
 | A lab read stalls, is cancelled, or is cut in the middle of the body | `timeout`, `cancelled` or `cut-short`, as the library reports them | yes |
-| A calendar fault of any of 17 kinds (statuses, slow, hang, sign-in page, half file, reset, empty, garbage, stale copy, redirect, too large) | Reported by its code; nothing opens; the next whole read recovers by itself | yes, each end to end over HTTPS, and as drills in the lab |
+| A calendar fault of any of 18 kinds (statuses, slow, hang, sign-in page, half file, reset, empty, garbage, stale copy, redirect, too large) | Reported by its code; nothing opens; the next whole read recovers by itself | yes, each end to end over HTTPS, and as drills in the lab |
 | An old cached copy, without a booking made since | Looks like a cancellation, so the nights stay held and a release waits | yes |
 | Duplicated events and a UID reused for other dates | Reported as issues; the extra nights are blocked; afterwards they wait for approval | yes, in process and in the lab |
 | `Retry-After` on a 503 or 429 | The next scheduled read waits at least that long | yes |
 | The database is cut while a worker reads | The save fails and rolls back, the job is retried, saved once; nothing stays claimed | yes, through a proxy |
-| The database is stopped for 60 s during a run | No finished attempt lost, no night opened, every calendar read again about 15 s after it returns | yes, in the lab |
+| The database is stopped for 60 s during a run | No finished attempt lost, no night opened; the API ready 0.5 s after Postgres starts, the first read 2 s after that | yes, in the lab |
 | A worker is cut off for good while holding a job | Another worker takes it after the lease; one `lease-expired` failure recorded | yes |
-| A worker is killed (SIGKILL) during a run | Its jobs are taken back after their 60 s lease; all read about 70 s after the kill | yes, in the lab |
+| A worker is killed (SIGKILL) during a run | Its jobs are taken back after their 60 s lease; all read about 66 s after the kill | yes, in the lab |
 | 60 calendars on 4 workers under mixed faults | Never two reads of one calendar at once; every job ends | yes |
 | 20 identical sync requests or approvals at once | One job; a release opened and counted once; a late approval gets 404 | yes |
 | Stale, forged or misdirected approvals, in random order with broken feeds | Nothing opens except the release approved exactly | yes, 12 seeded runs of 30 steps; and shown to catch a broken check |
